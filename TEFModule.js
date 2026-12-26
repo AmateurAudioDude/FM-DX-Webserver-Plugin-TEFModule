@@ -1,0 +1,14 @@
+// Plugin configuration, this is used in the administration when plugins are loaded
+var pluginConfig = {
+    name: 'TEF Module',
+    version: '0.1.0',
+    author: 'AAD',
+    frontEndPath: 'TEFModule/pluginTEFModule.js'
+}
+
+// Backend (server) changes can go here...
+
+// Don't change anything below here if you are making your own plugin
+module.exports = {
+    pluginConfig
+}

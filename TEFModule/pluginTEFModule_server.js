@@ -1,0 +1,124 @@
+/*
+    TEF Module v0.1.0 by AAD
+    ------------------------
+    Extras of a TEF668X module with AAD3 firmware. Every feature has its own
+    file here and can be turned off in plugins_configs/TEFModule.json.
+*/
+
+'use strict';
+
+const pluginName = 'TEF Module';
+
+const fs = require('fs');
+const path = require('path');
+
+const { logInfo, logWarn } = require('../../server/console');
+const dataHandler = require('../../server/datahandler');
+const pluginsApi = require('../../server/plugins_api');
+
+const CHECK_INTERVAL = 1000;
+const TUNER_ALIVE_TIMEOUT = 1500;   // Signal lines stop during a spectrum scan
+
+const rootDir = path.dirname(require.main.filename);
+const configFolderPath = path.join(rootDir, 'plugins_configs');
+const configFilePath = path.join(configFolderPath, 'TEFModule.json');
+
+let lastSignal = 0;
+
+const tuner = {
+    logInfo: (text) => logInfo(`[${pluginName}] ${text}`),
+    logWarn: (text) => logWarn(`[${pluginName}] ${text}`),
+    send: (command) => pluginsApi.sendPrivilegedCommand(command, true),
+    isAlive: () => Date.now() - lastSignal <= TUNER_ALIVE_TIMEOUT
+};
+
+/*
+    The names are the settings in TEFModule.json. A feature has:
+    title              for the log
+    defaultValue       optional, the setting in a new file, otherwise true
+    getState(value)    optional, turns the setting into a state, otherwise only false is off
+    setEnabled(state)  true, false or what getState gave, starts as off
+    handleLine(line)   gets every line of the tuner, true keeps it from the Webserver
+    check()            optional, once a second, also when it is off
+    takeLines()        optional, lines for the Webserver as if the tuner sent them
+*/
+const features = {
+    weakSignalRDS: require('./weak_rds')(tuner),
+    ssb: require('./ssb')(tuner),
+    cwDecoder: require('./cw')(tuner),
+    peakDeviation: require('./deviation')(tuner)
+};
+const crystal = require('./crystal')(tuner);
+const featureList = [...Object.values(features), crystal];
+
+require('./guard')(tuner, pluginsApi.getWss?.());
+const tuning = require('./tuning')(tuner, pluginsApi.getWss?.());
+pluginsApi.isTuningException = tuning.isException;   // In kHz, for Region Restrict
+
+const originalHandleData = dataHandler.handleData;
+
+dataHandler.handleData = function (wss, receivedData, rdsWss) {
+    if (typeof receivedData !== 'string') return originalHandleData.call(this, wss, receivedData, rdsWss);
+
+    const passed = receivedData.split('\n').filter((received) => {
+        const line = received.trim();
+        if (line.startsWith('S')) lastSignal = Date.now();
+        return !featureList.map((feature) => feature.handleLine(line)).includes(true);
+    });
+    if (passed.some((line) => line !== '')) originalHandleData.call(this, wss, passed.join('\n'), rdsWss);
+
+    // From the start of the chain, so that every plugin sees these lines
+    const added = featureList.flatMap((feature) => (feature.takeLines ? feature.takeLines() : []));
+    if (added.length) dataHandler.handleData(wss, `${added.join('\n')}\n`, rdsWss);
+};
+
+setInterval(() => featureList.forEach((feature) => feature.check && feature.check()), CHECK_INTERVAL);
+
+let active = null;
+
+function loadConfig() {
+    let config = {};
+    let readable = true;
+    try {
+        config = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
+    } catch (error) {
+        if (error.code !== 'ENOENT') {
+            readable = false;
+            tuner.logWarn(`${path.basename(configFilePath)} not loaded: ${error.message}`);
+            if (active) return;
+        }
+    }
+
+    const names = Object.keys(features);
+    const defaults = { ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])), crystalPpm: 0, tuningExceptions: [] };
+    if (readable && Object.keys(defaults).some((name) => config[name] === undefined)) {
+        const complete = { ...defaults, ...config };
+        fs.mkdirSync(configFolderPath, { recursive: true });
+        fs.writeFileSync(configFilePath, JSON.stringify(complete, null, 2));
+    }
+
+    const states = {};
+    for (const name of names) {
+        const feature = features[name];
+        const state = states[name] = feature.getState ? feature.getState(config[name]) : config[name] !== false;
+        if (state === (active ? active[name] : false)) continue;
+        if (active) tuner.logInfo(`${feature.title} ${state ? 'enabled' : 'disabled'}${typeof state === 'string' ? `, mode "${state}"` : ''}`);
+        feature.setEnabled(state);
+    }
+    active = states;
+    crystal.setPpm(config.crystalPpm ?? 0);
+    tuning.setExceptions(config.tuningExceptions);
+}
+
+let configTimer = null;
+
+function watchConfig() {
+    fs.watch(configFolderPath, (eventType, fileName) => {
+        if (fileName !== path.basename(configFilePath)) return;
+        clearTimeout(configTimer);
+        configTimer = setTimeout(loadConfig, 500);
+    });
+}
+
+loadConfig();
+watchConfig();
