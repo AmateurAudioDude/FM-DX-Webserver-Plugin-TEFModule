@@ -52,8 +52,9 @@ const crystal = require('./crystal')(tuner);
 const featureList = [...Object.values(features), crystal];
 
 require('./guard')(tuner, pluginsApi.getWss?.());
-const tuning = require('./tuning')(tuner, pluginsApi.getWss?.());
+const tuning = require('./tuning')(tuner, pluginsApi.getWss?.(), pluginsApi.getPluginsWss?.());
 pluginsApi.isTuningException = tuning.isException;   // In kHz, for Region Restrict
+require('./output')(pluginsApi, tuning.filter);
 
 const originalHandleData = dataHandler.handleData;
 
@@ -90,7 +91,7 @@ function loadConfig() {
     }
 
     const names = Object.keys(features);
-    const defaults = { ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])), crystalPpm: 0, tuningExceptions: [] };
+    const defaults = { ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])), crystalPpm: 0, tuningExceptions: [], tuningExceptionsScan: true };
     if (readable && Object.keys(defaults).some((name) => config[name] === undefined)) {
         const complete = { ...defaults, ...config };
         fs.mkdirSync(configFolderPath, { recursive: true });
@@ -108,6 +109,7 @@ function loadConfig() {
     active = states;
     crystal.setPpm(config.crystalPpm ?? 0);
     tuning.setExceptions(config.tuningExceptions);
+    tuning.setScan(config.tuningExceptionsScan);
 }
 
 let configTimer = null;
