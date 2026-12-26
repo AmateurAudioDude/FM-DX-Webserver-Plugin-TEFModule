@@ -16,8 +16,8 @@ const TEXT_DOUBTFUL = 2.2;          // Shown as doubtful from here. PE5PVB origi
 const TEXT_CERTAIN = 5;             // Shown as certain from here. PE5PVB original: the same
 const B_CERTAIN = 0.6;              // How likely the group type and text position have to be, 0 to 1. PE5PVB original: at most 3 errors, B_ERRORS
 // The same two for RT only, PI and PS don't change with these. B_CERTAIN is always needed as well
-const RT_DOUBTFUL = 2.35;
-const RT_B_CERTAIN = 0.65;
+const RT_DOUBTFUL = 2.3;
+const RT_B_CERTAIN = 0.6;
 
 const TEXT_MEMORY = 16;             // Repeats that a sum follows. PE5PVB original: 8, DATA_LEAK
 const TEXT_CHANGE = 3;              // Lead of "this is another text" that makes a sum start again
