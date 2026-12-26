@@ -15,6 +15,9 @@ const { RdsRaw, makeBlock, syndrome, OFFSETS } = require('./rdsraw');
 const TEXT_DOUBTFUL = 2.2;          // Shown as doubtful from here. PE5PVB original: only perfect sums, DATA_QUALITY 1.8
 const TEXT_CERTAIN = 5;             // Shown as certain from here. PE5PVB original: the same
 const B_CERTAIN = 0.6;              // How likely the group type and text position have to be, 0 to 1. PE5PVB original: at most 3 errors, B_ERRORS
+// The same two for RT only, PI and PS don't change with these. B_CERTAIN is always needed as well
+const RT_DOUBTFUL = 2.35;
+const RT_B_CERTAIN = 0.65;
 
 const TEXT_MEMORY = 16;             // Repeats that a sum follows. PE5PVB original: 8, DATA_LEAK
 const TEXT_CHANGE = 3;              // Lead of "this is another text" that makes a sum start again
@@ -207,16 +210,21 @@ class RdsText extends RdsRaw {
         const errorD = this.errorRate();
 
         if (type >> 5 === 0 || type >> 5 === 1) {
-            this.sumText(3, this.nameSums[b & 3], errorD, this.nameSums);
+            this.sumText(3, this.nameSums[b & 3], errorD, this.nameSums, TEXT_DOUBTFUL);
         } else if (type >> 5 === 4) {
+            if (this.placeChance < RT_B_CERTAIN) {
+                group.block.fill(0, 2);
+                group.errors |= 0x0F;   // Blocks C and D are not usable
+                return;
+            }
             const flag = b >> 4 & 1;
             if (flag !== this.textSumFlag) {
                 for (const sum of this.textSums.flat()) sum.clear();
                 this.textSumFlag = flag;
             }
             const [first, second] = this.textSums[b & 15];
-            this.sumText(2, first, errorC, [first]);
-            this.sumText(3, second, errorD, [second]);
+            this.sumText(2, first, errorC, [first], RT_DOUBTFUL);
+            this.sumText(3, second, errorD, [second], RT_DOUBTFUL);
         }
     }
 
@@ -283,6 +291,7 @@ class RdsText extends RdsRaw {
         this.findService(levels, chances);
 
         this.placeSure = level === 0;
+        this.placeChance = 1;
         if (level === 0) {
             this.rememberType(received, 1);
             return received;
@@ -303,15 +312,16 @@ class RdsText extends RdsRaw {
             if (level === 1) this.setLevel(4, 2);
             return -1;
         }
-        this.placeSure = best / total >= PLACE_SURE;
-        this.rememberType(found, best / total);
+        this.placeChance = best / total;
+        this.placeSure = this.placeChance >= PLACE_SURE;
+        this.rememberType(found, this.placeChance);
         group.block[1] = (found >> 5) << 11 | this.likelyService << 5 | (found & 31);
         this.setLevel(4, 1);
         return found;
     }
 
     // With another text all sums in the list start again
-    sumText(number, sum, error, list) {
+    sumText(number, sum, error, list, doubtful) {
         const place = 6 - 2 * number;
         const levels = toLevels(this.words[number]);
         const clean = syndrome(this.words[number]) === OFFSETS[number];
@@ -327,7 +337,7 @@ class RdsText extends RdsRaw {
         sum.confirmed += this.placeSure ? 2 : 1;
         sum.add(levels, Math.log((1 - error) / error));
         const { data, lead } = sum.decode(OFFSETS[number]);
-        const usable = lead >= TEXT_DOUBTFUL;
+        const usable = lead >= doubtful;
         const certain = lead >= TEXT_CERTAIN && sum.confirmed >= 2;
         this.current.block[number] = usable ? data : 0;
         // The Webserver never replaces level 0 by the right text of a weaker group
