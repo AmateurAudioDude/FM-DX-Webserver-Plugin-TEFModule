@@ -63,12 +63,12 @@
     const PERCENT_TICKS = [0, 25, 50, 75, 100];
     const GROUPS = {
         levels: { side: 'left', width: 146, bars: [PILOT, { ...MPX, key: 'peak', name: 'MPX' }, { ...RDS, at: 124 }] },
-        sides: { side: 'left', width: 176, bars: [
-            PILOT, { ...MPX, key: 'high', name: '+ MPX -', at: 81, pair: 11 }, { ...MPX, key: 'low', at: 103, pair: -11, ticks: null }, { ...RDS, at: 154 }
+        sides: { side: 'left', width: 180, bars: [
+            PILOT, { ...MPX, key: 'high', name: '+ MPX -', at: 81, pair: 13 }, { ...MPX, key: 'low', at: 107, pair: -13, ticks: null }, { ...RDS, at: 158 }
         ] },
-        sound: { side: 'left', width: 78, bars: [
-            { key: 'left', name: 'L', at: 36, ticks: DB_TICKS, lowest: -30, highest: 3, hold: true },
-            { key: 'right', name: 'R', at: 56, lowest: -30, highest: 3, hold: true }
+        sound: { side: 'left', width: 90, bars: [
+            { key: 'left', name: 'L', at: 36, ticks: DB_TICKS, lowest: -30, highest: 3, digits: 1, hold: true },
+            { key: 'right', name: 'R', at: 68, lowest: -30, highest: 3, digits: 1, hold: true }
         ] },
         channel: { side: 'right', width: 84, bars: [
             { key: 'aci', name: 'ACI', at: 34, ticks: PERCENT_TICKS, highest: 100, digits: 0, unit: '%' },
@@ -307,7 +307,7 @@
         numbers = { power, bandwidth: getBandwidth() };
         for (const [key, meter] of Object.entries(meters)) {
             // The peaks are the highest of a second, the others are steady enough
-            if (LIMITS[key] === FULL_KHZ) {
+            if (key in LIMITS) {
                 numbers[key] = meter.on ? Math.max(meter.highest, meter.before ?? -Infinity) : null;
                 meter.before = meter.highest;
                 meter.highest = -Infinity;
@@ -319,7 +319,7 @@
         showPhoneRow();
     }
 
-    const getNumber = (key, digits, unit = '', scale = 1) => (Number.isFinite(numbers[key]) ? (numbers[key] * scale).toFixed(digits) + unit : '--');
+    const getNumber = (key, digits, unit = '', scale = 1) => (Number.isFinite(numbers[key]) ? (numbers[key] * scale).toFixed(digits).replace(/^-(?=[0.]+$)/, '') + unit : '--');
 
     // What fits: the most important ones first
     function getLayout(width) {
