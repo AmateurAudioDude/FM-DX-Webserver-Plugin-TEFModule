@@ -224,10 +224,10 @@ module.exports = (tuner, pluginsWss, getPpm) => {
 
     function getLevels() {
         const round = (value, digits) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : undefined);
-        const { pilot, rds, peak, high, low, power, left, right } = last;
+        const { pilot, rds, peak, high, low, power, left, right, noise } = last;
         return {
             pilot: round(pilot, 3), rds: round(rds, 3), peak: round(peak, 1), high: round(high, 1), low: round(low, 1),
-            power: round(power, 2), left: round(left, 1), right: round(right, 1)
+            power: round(power, 2), left: round(left, 1), right: round(right, 1), noise: round(noise, 2)
         };
     }
 

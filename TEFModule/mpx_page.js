@@ -54,6 +54,14 @@
     const RED = '#f44336';
     const CORNER_ROW = 19;
 
+    // Beyond these the levels can be more than about 2 kHz wrong
+    const LEAST_SIGNAL = 40;        // dBf
+    const MOST_NOISE = 2;           // kHz, see getNoise() in mpx_levels.js
+    const LEAST_BANDWIDTH = 200;    // kHz
+    const DOUBT_TIME = 2000;        // ms, a warning stays
+    const DOUBT_ALPHA = 0.5;
+    const AMBER = '#ffb300';
+
     // Bars with their scale from the bottom to the top. Those with percents can show both units, and pair
     // is the way to the middle of two that share a name
     const PILOT = { key: 'pilot', name: 'PILOT', at: 32, ticks: [0, 3, 6, 9, 12], highest: 12, digits: 2 };
@@ -148,6 +156,8 @@
             .mpx-phone-bar { height: 4px; margin: 4px 0 3px; border-radius: 2px; background: var(--color-2); overflow: hidden; }
             .mpx-phone-bar div { height: 100%; width: 0; border-radius: 2px; background: var(--color-4); }
             .mpx-phone-name { font-size: 10px; }
+            .mpx-phone-name i { display: none; margin-right: 3px; font-size: 9px; color: ${AMBER}; }
+            .mpx-phone-doubt .mpx-phone-name i { display: inline; }
             .canvas-container.mpx-graph-phone { display: block; height: 140px; margin-top: 10px; }
             .mpx-graph-phone > :not(#mpx-graph) { opacity: 0 !important; }
         }
@@ -160,14 +170,16 @@
     const ctx = canvas.getContext('2d');
     const phone = window.matchMedia(PHONE);
 
+    // For new visitors, the browser keeps what they change
+    const DEFAULT_FLOOR = -100;
     const options = {
-        scope: false, fill: false, blur: false, levels: false, sides: false, percent: false, sound: false, channel: false,
-        power: false, bandwidth: false, floor: -80
+        scope: false, fill: false, blur: false, levels: true, sides: false, percent: false, sound: true, channel: true,
+        power: true, bandwidth: false, floor: DEFAULT_FLOOR
     };
     try {
         const saved = JSON.parse(localStorage.getItem(OPTIONS_KEY));
         for (const key of Object.keys(options)) if (typeof saved?.[key] === typeof options[key]) options[key] = saved[key];
-        if (!FLOORS.includes(options.floor)) options.floor = -80;
+        if (!FLOORS.includes(options.floor)) options.floor = DEFAULT_FLOOR;
     } catch {}
     canvas.classList.toggle('mpx-graph-blur', options.blur);
 
@@ -192,8 +204,11 @@
     let band = { high: 0, low: 0, highAt: 0, lowAt: 0 };
     const meters = {};
     let power = null;
+    let noise = null;
     let numbers = {};
     let numbersAt = 0;
+    const doubtUntil = {};
+    let doubts = [];                // Why the levels may be wrong
 
     const spectrumGraphButton = () => document.querySelector('#spectrum-graph-button.active');
 
@@ -256,7 +271,7 @@
             status = STATUS[value.status] || '';
             target?.fill(LOWEST_DB);
             waves = [];
-            power = null;
+            power = noise = null;
             for (const meter of Object.values(meters)) meter.on = false;
             return;
         }
@@ -277,6 +292,7 @@
             for (const key of ['pilot', 'peak', 'high', 'low', 'rds']) setMeter(key, value.levels[key]);
             for (const key of ['left', 'right']) if (value.levels[key] !== undefined) setMeter(key, value.levels[key]);
             power = value.levels.power ?? null;
+            noise = value.levels.noise ?? null;
         }
     }
 
@@ -295,9 +311,23 @@
         return chosen >= 28 && chosen < 56 ? chosen : getSignal()[2];
     }
 
+    function findDoubts(now) {
+        const found = {
+            Signal: Number(window.parsedData?.sig) < LEAST_SIGNAL,
+            Noise: noise > MOST_NOISE,
+            BW: getBandwidth() < LEAST_BANDWIDTH
+        };
+        for (const [name, isTrue] of Object.entries(found)) if (isTrue) doubtUntil[name] = now + DOUBT_TIME;
+        doubts = status || noise === null ? [] : Object.keys(found).filter((name) => now < doubtUntil[name]);
+    }
+
+    // Noise hardly changes the narrow pilot
+    const isDoubtful = (key) => (key === 'pilot' ? doubts.includes('BW') : key !== 'aci' && key !== 'cci' && doubts.length > 0);
+
     const follow = (value, goal, passed, rise, fall) => value + (goal - value) * (1 - Math.exp(-passed / (goal > value ? rise : fall)));
 
     function move(now, passed) {
+        findDoubts(now);
         for (const [key, meter] of Object.entries(meters)) {
             if (isSound(key)) meter.target = Math.max(SILENCE, meter.target - SOUND_FALL * passed / 1000);
             if (!meter.on) meter.target = getNothing(key);
@@ -340,7 +370,7 @@
 
     function drawBar(bar, x, bottom, color, now) {
         const { key, name, pair = 0, lowest = 0, highest, digits, unit = '' } = bar;
-        const meter = meters[key], limit = LIMITS[key];
+        const meter = meters[key], limit = LIMITS[key], doubtful = isDoubtful(key);
         const inPercent = options.percent && Boolean(bar.percents);
         const ticks = bar.ticks && inPercent ? bar.percents : bar.ticks;
         const getY = (value) => bottom - Math.min(1, Math.max(0, (value - lowest) / (highest - lowest))) * (bottom - BAR_TOP);
@@ -358,9 +388,9 @@
         ctx.clip();
         fill(highest, color('--color-2-transparent'));
         if (meter) {
-            fill(meter.value, meter.value > limit || now < meter.redUntil ? RED : color('--color-4'));
+            fill(meter.value, !doubtful && (meter.value > limit || now < meter.redUntil) ? RED : color('--color-4'));
             if (bar.hold && meter.held > lowest) {
-                ctx.fillStyle = meter.held > limit ? RED : color('--color-5');
+                ctx.fillStyle = !doubtful && meter.held > limit ? RED : color('--color-5');
                 ctx.fillRect(x - BAR_WIDTH / 2, getY(meter.held) - 1, BAR_WIDTH, 2);
             }
         }
@@ -372,8 +402,11 @@
         if (name) ctx.fillText(name, x + pair, bottom + 16);
         if (pair) ctx.textAlign = pair > 0 ? 'right' : 'left';
         const numberX = x + pair - 2 * Math.sign(pair);
+        ctx.save();
+        if (doubtful) ctx.globalAlpha = DOUBT_ALPHA;
         if (inPercent) ctx.fillText(getNumber(key, 1, '%', 100 / FULL_KHZ), numberX, BAR_TOP - 7);
         else if (digits !== undefined) ctx.fillText(getNumber(key, digits, unit), numberX, BAR_TOP - 7);
+        ctx.restore();
         if (!ticks) return;
         ctx.save();
         ctx.globalAlpha = 0.6;
@@ -525,11 +558,28 @@
             ctx.font = '12px "Titillium Web", sans-serif';
             ctx.fillText(unit, right - 6, y);
             ctx.font = '600 16px "Titillium Web", sans-serif';
+            ctx.save();
+            if (name === 'Power' && doubts.length) ctx.globalAlpha *= DOUBT_ALPHA;
             ctx.fillText(value, right - 31, y);
+            ctx.restore();
             const size = ctx.measureText(value).width;
             ctx.font = '12px "Titillium Web", sans-serif';
             ctx.fillText(name, right - 37 - size, y);
         });
+        if (options.levels || options.sound || options.power || phoneRow?.offsetParent) drawDoubts(right - 6, EDGE.top + 9 + rows.length * CORNER_ROW);
+    }
+
+    function drawDoubts(right, y) {
+        if (!doubts.length) return;
+        const text = doubts.join(', ');
+        ctx.font = '12px "Titillium Web", sans-serif';
+        ctx.fillText(text, right, y);
+        const x = right - ctx.measureText(text).width - 12;
+        ctx.fillStyle = AMBER;
+        ctx.fill(new Path2D(`M${x} ${y - 10}l6.5 11h-13z`));
+        ctx.fillStyle = '#000';
+        ctx.fillRect(x - 0.75, y - 6.5, 1.5, 4);
+        ctx.fillRect(x - 0.75, y - 1.5, 1.5, 1.5);
     }
 
     function draw(now, passed) {
@@ -580,9 +630,11 @@
 
     function showPhoneRow() {
         if (!phoneRow?.offsetParent) return;
+        phoneRow.classList.toggle('mpx-phone-doubt', doubts.length > 0);
         PHONE_BARS.forEach(([key, , highest, digits], i) => {
             const part = phoneRow.children[i], number = getNumber(key, digits);
             part.querySelector('span').textContent = number;
+            part.querySelector('.mpx-phone-value').style.opacity = isDoubtful(key) ? DOUBT_ALPHA : '';
             part.querySelector('span + span').textContent = number === '--' ? '' : 'kHz';
             part.querySelector('.mpx-phone-bar div').style.width = `${Math.min(1, (numbers[key] || 0) / highest) * 100}%`;
         });
@@ -755,8 +807,8 @@
         phoneRow.id = 'mpx-phone';
         phoneRow.setAttribute('role', 'button');
         phoneRow.setAttribute('aria-label', 'MPX spectrum');
-        phoneRow.innerHTML = `${PHONE_BARS.map(([, name]) => `<div><div class="mpx-phone-value"><span>--</span><span></span></div>
-            <div class="mpx-phone-bar"><div></div></div><div class="mpx-phone-name">${name}</div></div>`).join('')}<i class="fa-solid fa-chart-column"></i>`;
+        phoneRow.innerHTML = `${PHONE_BARS.map(([key, name]) => `<div><div class="mpx-phone-value"><span>--</span><span></span></div>
+            <div class="mpx-phone-bar"><div></div></div><div class="mpx-phone-name">${key === 'peak' ? '<i class="fa-solid fa-triangle-exclamation"></i>' : ''}${name}</div></div>`).join('')}<i class="fa-solid fa-chart-column"></i>`;
         addMenuTo(phoneRow);
         phoneRow.addEventListener('click', toggle);
         container.before(phoneRow);

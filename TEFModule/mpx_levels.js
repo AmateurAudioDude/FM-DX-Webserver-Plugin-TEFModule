@@ -16,7 +16,12 @@ const RDS_SCALE = 1.48;             // From effective to peak level, matched to 
 const POWER_TIME = 60000;           // ms
 const POWER_REFERENCE = 19 ** 2 / 2;    // 0 dBr is a tone of 19 kHz deviation
 
-const CENTER_AVERAGE = 16;          // Snapshots, about 2 seconds
+// Empty places of the MPX in Hz. The upper one tells of noise and neighbours, and stays empty with RDS2.
+// Reflections and other stations on the frequency fill the lower one, three times as much for the same error
+const GAPS = [[60200, 62700, 1], [16000, 18000, 1 / 3]];
+const NOISE_TOP = 78000;
+
+const CENTER_AVERAGE = 16;         // Snapshots, about 2 seconds
 const MEAN_AVERAGE = 150;
 
 const STEREO_PILOT = 2;             // kHz
@@ -109,6 +114,11 @@ module.exports = () => {
         return Math.sqrt(Math.max(0, sum) / (HANN_NOISE_WIDTH * FFT_LENGTH / SAMPLES)) / (SAMPLES / 4);
     }
 
+    // Effective kHz of all noise in the MPX, which grows with the frequency in FM
+    function getNoise() {
+        return Math.max(...GAPS.map(([from, to, share]) => share * getBand(from, to) * Math.sqrt(NOISE_TOP ** 3 / (to ** 3 - from ** 3) / 2)));
+    }
+
     function getPower(samples, now) {
         if (!power) return null;
         const { correction } = getSettings(powerRate);
@@ -181,7 +191,7 @@ module.exports = () => {
             // The peak of one channel always has at least 0.7 of the pilot on top
             const most = peak > pilot ? Math.max(LOWEST_SOUND, 20 * Math.log10((peak - Math.SQRT1_2 * pilot) / FULL_KHZ)) : Infinity;
             const [left, right] = getSound(samples, rate, pilot > STEREO_PILOT, emphasis).map((level) => Math.min(most, level + more));
-            return { pilot, rds, power: getPower(samples, now), left, right };
+            return { pilot, rds, power: getPower(samples, now), left, right, noise: getNoise() };
         }
     };
 };
