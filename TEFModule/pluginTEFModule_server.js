@@ -46,7 +46,8 @@ const features = {
     weakSignalRDS: require('./weak_rds')(tuner),
     ssb: require('./ssb')(tuner),
     cwDecoder: require('./cw')(tuner),
-    peakDeviation: require('./deviation')(tuner)
+    peakDeviation: require('./deviation')(tuner),
+    fmNarrowBandwidths: require('./narrow')(tuner)
 };
 const crystal = require('./crystal')(tuner);
 const featureList = [...Object.values(features), crystal];

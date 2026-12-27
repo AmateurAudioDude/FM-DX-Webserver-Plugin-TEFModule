@@ -240,6 +240,46 @@
     }, 100);
 })();
 
+// FM bandwidths under 56 kHz, in the bandwidth list of the page
+(() => {
+    'use strict';
+
+    const WIDTHS = [28, 32, 36, 42, 48];    // kHz
+
+    const style = document.createElement('style');
+    style.textContent = '.fm-narrow-off { display: none !important; }';
+    document.head.appendChild(style);
+
+    const lists = [];
+    document.querySelectorAll('.data-bw').forEach((menu) => {
+        const next = menu.querySelector('.options:not(.ssb-widths) > [data-value="56000"]');
+        if (!next) return;
+        const items = WIDTHS.map((width) => {
+            const item = document.createElement('li');
+            item.className = 'option fm-narrow-off';
+            item.tabIndex = 0;
+            item.dataset.value = width * 1000;
+            item.textContent = `${width} kHz`;
+            next.before(item);
+            return item;
+        });
+        lists.push({ menu, items });
+    });
+    if (!lists.length) return;
+
+    // As above, the class option is for the arrow keys and has to be there while the page loads
+    window.addEventListener('load', () => setTimeout(() => setInterval(() => {
+        const on = window.parsedData?.fmNarrow === true;
+        lists.forEach(({ menu, items }) => {
+            const usable = on && !menu.classList.contains('ssb-active');
+            items.forEach((item) => {
+                item.classList.toggle('fm-narrow-off', !on);
+                item.classList.toggle('option', usable);
+            });
+        });
+    }, 250), 500));
+})();
+
 // Without "Manual decimals" the page only knows 100 to 109 MHz as three digits, 110 turns into 11.0
 (() => {
     'use strict';
