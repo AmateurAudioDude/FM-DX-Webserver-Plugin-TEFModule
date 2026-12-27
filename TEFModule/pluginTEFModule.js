@@ -39,7 +39,7 @@
         [17000, '17 kHz', [AM, SAM, NFM]]
     ];
     const hasFineTuning = (mode) => [USB, LSB, CW].includes(mode);
-    const isFmBand = (khz) => khz >= 64000 && khz <= 108000;
+    const isFmBand = (khz) => khz >= 46000 && khz <= 108000;
     const canTune = (khz) => (khz >= 10 && khz <= 32760) || (khz > 108000 && khz <= 327100);
 
     const style = document.createElement('style');
@@ -368,7 +368,7 @@
 
     function show(data) {
         const khz = Number(data.freq) * 1000;
-        isFm = khz >= 64000 && khz <= 108000;
+        isFm = khz >= 46000 && khz <= 108000;
         const now = Date.now();
         const value = data.deviation / 10;
         if (data.freq !== tuned || value < 0) peak = -1;

@@ -2,7 +2,7 @@
     Frequencies that are allowed outside the tuning limits of the Webserver. The Webserver
     still does all of its other checks, such as the tuner lock, for these frequencies.
     While the limits are on, commands that would get around them are blocked.
-    The S command (spectrum scan) can be turned off while the tuner is on one of them.
+    Spectrum scans and the Scanner plugin can be turned off while the tuner is on one of them.
 */
 
 'use strict';
@@ -11,19 +11,24 @@ const { serverConfig } = require('../../server/server_config');
 const { dataToSend } = require('../../server/datahandler');
 
 const ENTRY = /^(\d{1,3}(?:\.\d+)?)(?:\s*-\s*(\d{1,3}(?:\.\d+)?))?$/;   // 119.8 or 118-137, in MHz
-const SCAN_LINES = /^[ \t]*S.*[\r\n]*/gm;
 const TUNING_TIME = 500;   // Until the Webserver knows the new frequency
 
-const kHz = (text) => Math.round(Number(text) * 1000);
-
-function isScanRequest(text) {
-    try {
-        const { type, value } = JSON.parse(text);
-        return type === 'spectrum-graph' && /^scan/.test(value?.status);
-    } catch {
-        return false;
+// The commands for the tuner and the requests of the page. Scanner only seeks with K if it is set to,
+// the original version with C, which is the rotator here. So the request is what counts for it
+const SWITCHES = {
+    scan: {
+        title: 'Spectrum scans',
+        lines: /^[ \t]*S.*[\r\n]*/gm,
+        isRequest: (type, value) => type === 'spectrum-graph' && /^scan/.test(value?.status)
+    },
+    scanner: {
+        title: 'Search and auto-scan of Scanner',
+        lines: /^[ \t]*K[12][ \t]*$[\r\n]*/gm,
+        isRequest: (type, value) => type === 'Scanner' && value?.status === 'command' && Boolean(value.Search || value.Scan === 'on')
     }
-}
+};
+
+const kHz = (text) => Math.round(Number(text) * 1000);
 
 // The Webserver only checks T. M goes to the last AM or FM frequency and K is seek.
 // T1000e2 is 100 MHz for the Webserver but 1 MHz for the tuner.
@@ -36,12 +41,27 @@ function isBypass(text) {
 module.exports = (tuner, wss, pluginsWss) => {
     let ranges = [];
     let active = '';
-    let scanAllowed = true;
     let sent = { frequency: 0, time: 0 };
+    const off = new Set();
 
     const isException = (frequency) => ranges.some(([from, to]) => frequency >= from && frequency <= to);
-    const isScanBlocked = () => !scanAllowed
-        && isException(Date.now() - sent.time < TUNING_TIME ? sent.frequency : kHz(dataToSend.freq));
+    const getBlocked = () => (off.size && isException(Date.now() - sent.time < TUNING_TIME ? sent.frequency : kHz(dataToSend.freq)) ? [...off] : []);
+
+    function isOutside(frequency) {
+        const { tuningLimit, tuningLowerLimit, tuningUpperLimit } = serverConfig.webserver;
+        return tuningLimit && !isException(frequency) && (frequency < kHz(tuningLowerLimit) || frequency > kHz(tuningUpperLimit));
+    }
+
+    function isBlockedRequest(text) {
+        const blocked = getBlocked();
+        if (!blocked.length) return false;
+        try {
+            const { type, value } = JSON.parse(text);
+            return blocked.some(({ isRequest }) => isRequest(type, value));
+        } catch {
+            return false;
+        }
+    }
 
     function withoutLimit(action) {
         const { webserver } = serverConfig;
@@ -72,12 +92,13 @@ module.exports = (tuner, wss, pluginsWss) => {
         };
     }
 
-    // Scan buttons, otherwise the graph is cleared and waits for a scan that never comes
+    // Without this the graph is cleared and waits for a scan that never comes,
+    // and Scanner searches by tuning, which looks like any other tuning to the tuner
     function watchRequests(ws) {
         const emit = ws.emit;
 
         ws.emit = function (event, message, ...rest) {
-            if (event === 'message' && isScanBlocked() && isScanRequest(String(message))) return true;
+            if (event === 'message' && isBlockedRequest(String(message))) return true;
             return emit.call(this, event, message, ...rest);
         };
     }
@@ -90,14 +111,21 @@ module.exports = (tuner, wss, pluginsWss) => {
     return {
         isException,
         filter(text) {
-            const tuned = /^\s*T(\d+)/m.exec(text);
-            if (tuned) sent = { frequency: Number(tuned[1]), time: Date.now() };
-            return isScanBlocked() ? text.replace(SCAN_LINES, '') : text;
+            const frequency = Number(/^\s*T(\d+)/m.exec(text)?.[1]);
+            if (frequency > 0) {    // T0 stays where it is
+                // From a search of Scanner that was already running, the Webserver stops visitors itself
+                if (getBlocked().includes(SWITCHES.scanner) && isOutside(frequency)) return '';
+                sent = { frequency, time: Date.now() };
+            }
+            return getBlocked().reduce((rest, { lines }) => rest.replace(lines, ''), text);
         },
-        setScan(value) {
-            if ((value !== false) === scanAllowed) return;
-            scanAllowed = !scanAllowed;
-            tuner.logInfo(`Spectrum scans on the frequencies of tuningExceptions ${scanAllowed ? 'enabled' : 'disabled'}`);
+        setAllowed(name, value) {
+            const item = SWITCHES[name];
+            const allowed = value !== false;
+            if (allowed === !off.has(item)) return;
+            if (allowed) off.delete(item);
+            else off.add(item);
+            tuner.logInfo(`${item.title} on the frequencies of tuningExceptions ${allowed ? 'enabled' : 'disabled'}`);
         },
         setExceptions(value) {
             const entries = [].concat(value ?? []).map((entry) => String(entry).trim());

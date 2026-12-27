@@ -92,7 +92,7 @@ function loadConfig() {
     }
 
     const names = Object.keys(features);
-    const defaults = { ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])), crystalPpm: 0, tuningExceptions: [], tuningExceptionsScan: true };
+    const defaults = { ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])), crystalPpm: 0, tuningExceptions: [], tuningExceptionsScan: true, tuningExceptionsScanner: true };
     if (readable && Object.keys(defaults).some((name) => config[name] === undefined)) {
         const complete = { ...defaults, ...config };
         fs.mkdirSync(configFolderPath, { recursive: true });
@@ -110,7 +110,8 @@ function loadConfig() {
     active = states;
     crystal.setPpm(config.crystalPpm ?? 0);
     tuning.setExceptions(config.tuningExceptions);
-    tuning.setScan(config.tuningExceptionsScan);
+    tuning.setAllowed('scan', config.tuningExceptionsScan);
+    tuning.setAllowed('scanner', config.tuningExceptionsScanner);
 }
 
 let configTimer = null;

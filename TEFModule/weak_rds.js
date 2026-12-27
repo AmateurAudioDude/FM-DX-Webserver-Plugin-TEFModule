@@ -14,7 +14,7 @@ const DEFAULT_MODE = 'max';
 const NO_BITS_TIMEOUT = 3000;       // Ask for the raw bits after this long without them
 const MAX_REQUESTS = 5;
 const RETRY_LATER = 60000;
-const LOWEST_FM_FREQUENCY = 64;
+const LOWEST_FM_FREQUENCY = 46;
 const HIGHEST_FM_FREQUENCY = 108;
 
 module.exports = (tuner) => {

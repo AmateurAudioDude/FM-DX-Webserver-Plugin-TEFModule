@@ -38,7 +38,7 @@ module.exports = () => {
                 if (Number.isNaN(value)) return false;
 
                 const mhz = Number(dataToSend.freq);
-                const isFm = mhz >= 64 && mhz <= 108;
+                const isFm = mhz >= 46 && mhz <= 108;
                 const usable = Date.now() >= quietUntil && (isFm || !dataToSend.demod);
                 values = usable ? [...values, value].slice(-LINES) : [];
                 dataToSend.deviation = Math.max(-1, ...values);
