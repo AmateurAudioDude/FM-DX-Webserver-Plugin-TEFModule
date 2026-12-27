@@ -42,15 +42,16 @@ const tuner = {
     check()            optional, once a second, also when it is off
     takeLines()        optional, lines for the Webserver as if the tuner sent them
 */
+const crystal = require('./crystal')(tuner);
 const features = {
     weakSignalRDS: require('./weak_rds')(tuner),
     ssb: require('./ssb')(tuner),
     cwDecoder: require('./cw')(tuner),
     peakDeviation: require('./deviation')(tuner),
     fmNarrowBandwidths: require('./narrow')(tuner),
-    noiseQuieting: require('./quiet')(tuner)
+    noiseQuieting: require('./quiet')(tuner),
+    mpxSpectrum: require('./mpx')(tuner, pluginsApi.getPluginsWss?.(), crystal.getPpm)
 };
-const crystal = require('./crystal')(tuner);
 const featureList = [...Object.values(features), crystal];
 
 require('./guard')(tuner, pluginsApi.getWss?.());
@@ -93,7 +94,10 @@ function loadConfig() {
     }
 
     const names = Object.keys(features);
-    const defaults = { ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])), crystalPpm: 0, tuningExceptions: [], tuningExceptionsScan: true, tuningExceptionsScanner: true };
+    const defaults = {
+        ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])),
+        crystalPpm: 0, mpxOffsetKhz: features.mpxSpectrum.defaultOffset, tuningExceptions: [], tuningExceptionsScan: true, tuningExceptionsScanner: true
+    };
     if (readable && Object.keys(defaults).some((name) => config[name] === undefined)) {
         const complete = { ...defaults, ...config };
         fs.mkdirSync(configFolderPath, { recursive: true });
@@ -110,6 +114,7 @@ function loadConfig() {
     }
     active = states;
     crystal.setPpm(config.crystalPpm ?? 0);
+    features.mpxSpectrum.setOffset(config.mpxOffsetKhz);
     tuning.setExceptions(config.tuningExceptions);
     tuning.setAllowed('scan', config.tuningExceptionsScan);
     tuning.setAllowed('scanner', config.tuningExceptionsScanner);

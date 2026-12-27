@@ -16,6 +16,8 @@ module.exports = (tuner) => {
     let requests = 0;
 
     return {
+        getPpm: () => wanted / 10,
+
         setPpm(value) {
             const ppm = Number(value);
             const usable = Number.isFinite(ppm) && Math.abs(ppm) <= LIMIT;

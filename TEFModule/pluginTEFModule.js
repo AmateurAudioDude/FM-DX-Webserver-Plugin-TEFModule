@@ -406,6 +406,19 @@
     }, 100);
 })();
 
+// MPX spectrum, in its own file that is only loaded when the setting is on
+(() => {
+    'use strict';
+
+    const check = setInterval(() => {
+        if (window.parsedData?.mpxSpectrum !== true) return;
+        clearInterval(check);
+        const script = document.createElement('script');
+        script.src = 'tef-module/mpx_page.js';
+        document.head.appendChild(script);
+    }, 250);
+})();
+
 // Digital audio stops while the tuner restarts for another band or mode. The player of the page
 // then stays behind and drops everything until a reload, so here it gets a new start
 (() => {
