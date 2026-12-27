@@ -70,7 +70,7 @@
             { key: 'left', name: 'L', at: 36, ticks: DB_TICKS, lowest: -30, highest: 3, digits: 1, hold: true },
             { key: 'right', name: 'R', at: 68, lowest: -30, highest: 3, digits: 1, hold: true }
         ] },
-        channel: { side: 'right', width: 84, bars: [
+        channel: { side: 'right', width: 92, bars: [
             { key: 'aci', name: 'ACI', at: 34, ticks: PERCENT_TICKS, highest: 100, digits: 0, unit: '%' },
             { key: 'cci', name: 'CCI', at: 66, highest: 100, digits: 0, unit: '%' }
         ] }
@@ -106,7 +106,8 @@
         }
         .mpx-graph-fade > #mpx-graph { display: block; }
         .mpx-graph-open > #mpx-graph { opacity: 1; transform: scale(1); pointer-events: auto; }
-        .mpx-graph-fade > :not(#mpx-graph) { transition: opacity 0.4s ease-in-out !important; }
+        /* Spectrum Graph shrinks while it fades, and hides itself 0.1 s before the end */
+        .mpx-graph-fade > :not(#mpx-graph) { transition: opacity 0.4s ease-in-out, transform 0.4s ease-in-out, visibility 0.1s !important; }
         .mpx-graph-open > :not(#mpx-graph) { opacity: 0 !important; pointer-events: none !important; }
         #mpx-graph-button.active { background-color: var(--color-2) !important; filter: brightness(120%); }
         #mpx-graph-button.mpx-graph-dimmed { opacity: 0.5; }
@@ -174,6 +175,7 @@
     let phoneRow = null;
     let menu = null;
     let isOpen = false;
+    let wasSpectrumGraph = false;   // Comes back when this graph closes
     let fadeTimer = null;
     let socket = null;
     let asked = '';
@@ -590,7 +592,9 @@
         if (isOpen) return;
         if (phone.matches) container.classList.add('mpx-graph-phone');
         if (!container.offsetParent) return;
-        spectrumGraphButton()?.click();
+        const spectrumGraph = spectrumGraphButton();
+        wasSpectrumGraph = Boolean(spectrumGraph);
+        spectrumGraph?.click();
         isOpen = true;
         const wasFading = container.classList.contains('mpx-graph-fade');
         clearTimeout(fadeTimer);
@@ -609,6 +613,8 @@
         if (!isOpen) return;
         isOpen = false;
         hoverX = null;
+        // While everything else is still invisible, or the signal graph shows in between
+        if (wasSpectrumGraph && !spectrumGraphButton() && container.offsetParent) document.getElementById('spectrum-graph-button')?.click();
         for (const element of [button, phoneRow]) element?.classList.remove('active');
         container.classList.remove('mpx-graph-open');
         fadeTimer = setTimeout(() => {
