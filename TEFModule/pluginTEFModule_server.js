@@ -47,7 +47,8 @@ const features = {
     ssb: require('./ssb')(tuner),
     cwDecoder: require('./cw')(tuner),
     peakDeviation: require('./deviation')(tuner),
-    fmNarrowBandwidths: require('./narrow')(tuner)
+    fmNarrowBandwidths: require('./narrow')(tuner),
+    noiseQuieting: require('./quiet')(tuner)
 };
 const crystal = require('./crystal')(tuner);
 const featureList = [...Object.values(features), crystal];
