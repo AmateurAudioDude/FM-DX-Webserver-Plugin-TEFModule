@@ -324,6 +324,9 @@
         .deviation-meter .deviation-bar div + div { position: absolute; top: -1px; width: 2px; height: 6px; background: var(--color-5); }
         .deviation-meter .deviation-name { font-size: 10px; }
         @media only screen and (max-width: 768px) { .deviation-meter { display: none; } }
+        @media only screen and (min-width: 769px) {
+            .dashboard-panel-plugin-content:has(> .deviation-meter:not(.deviation-off)) { display: flex; align-items: center; }
+        }
     `;
     document.head.appendChild(style);
 
