@@ -16,9 +16,9 @@ const RDS_SCALE = 1.48;             // From effective to peak level, matched to 
 const POWER_TIME = 60000;           // ms
 const POWER_REFERENCE = 19 ** 2 / 2;    // 0 dBr is a tone of 19 kHz deviation
 
-// Empty places of the MPX in Hz. The upper one tells of noise and neighbours, and stays empty with RDS2.
-// Reflections and other stations on the frequency fill the lower one, three times as much for the same error
-const GAPS = [[60200, 62700, 1], [16000, 18000, 1 / 3]];
+// Empty place of the MPX in Hz, also with RDS2. Those around the pilot are not, some stations have sound or
+// traces of a clipper there
+const GAP = [60200, 62700];
 const NOISE_TOP = 78000;
 
 const CENTER_AVERAGE = 16;         // Snapshots, about 2 seconds
@@ -115,9 +115,7 @@ module.exports = () => {
     }
 
     // Effective kHz of all noise in the MPX, which grows with the frequency in FM
-    function getNoise() {
-        return Math.max(...GAPS.map(([from, to, share]) => share * getBand(from, to) * Math.sqrt(NOISE_TOP ** 3 / (to ** 3 - from ** 3) / 2)));
-    }
+    const getNoise = () => getBand(...GAP) * Math.sqrt(NOISE_TOP ** 3 / (GAP[1] ** 3 - GAP[0] ** 3) / 2);
 
     function getPower(samples, now) {
         if (!power) return null;

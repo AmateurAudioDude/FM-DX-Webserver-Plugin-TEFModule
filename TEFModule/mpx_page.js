@@ -56,7 +56,7 @@
 
     // Beyond these the levels can be more than about 2 kHz wrong
     const LEAST_SIGNAL = 40;        // dBf
-    const MOST_NOISE = 2;           // kHz, see getNoise() in mpx_levels.js
+    const MOST_NOISE = 4;           // kHz, see getNoise() in mpx_levels.js
     const LEAST_BANDWIDTH = 200;    // kHz
     const DOUBT_TIME = 2000;        // ms, a warning stays
     const DOUBT_ALPHA = 0.5;
