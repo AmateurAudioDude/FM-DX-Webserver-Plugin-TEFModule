@@ -429,17 +429,19 @@
     }, 100);
 })();
 
-// MPX spectrum, in its own file that is only loaded when the setting is on
+// MPX spectrum and the list of FT8 stations, each in its own file that is only loaded when the setting is on
 (() => {
     'use strict';
 
-    const check = setInterval(() => {
-        if (window.parsedData?.mpxSpectrum !== true) return;
-        clearInterval(check);
-        const script = document.createElement('script');
-        script.src = 'tef-module/mpx_page.js';
-        document.head.appendChild(script);
-    }, 250);
+    for (const [name, file] of [['mpxSpectrum', 'mpx_page.js'], ['ft8', 'ft8_page.js']]) {
+        const check = setInterval(() => {
+            if (window.parsedData?.[name] !== true) return;
+            clearInterval(check);
+            const script = document.createElement('script');
+            script.src = `tef-module/${file}`;
+            document.head.appendChild(script);
+        }, 250);
+    }
 })();
 
 // Digital audio stops while the tuner restarts for another band or mode. The player of the page

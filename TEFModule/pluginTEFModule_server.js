@@ -50,7 +50,8 @@ const features = {
     peakDeviation: require('./deviation')(tuner),
     fmNarrowBandwidths: require('./narrow')(tuner),
     noiseQuieting: require('./quiet')(tuner),
-    mpxSpectrum: require('./mpx')(tuner, pluginsApi.getPluginsWss?.(), crystal.getPpm)
+    mpxSpectrum: require('./mpx')(tuner, pluginsApi.getPluginsWss?.(), crystal.getPpm),
+    ft8Decoder: require('./ft8')(tuner, pluginsApi.getPluginsWss?.())
 };
 const featureList = [...Object.values(features), crystal];
 
