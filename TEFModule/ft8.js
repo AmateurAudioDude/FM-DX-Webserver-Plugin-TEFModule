@@ -191,7 +191,6 @@ module.exports = (tuner, pluginsWss) => {
         }
     }
 
-    // The Webserver would send the request on to every visitor, and what somebody makes up too
     function watch(ws) {
         const emit = ws.emit;
 

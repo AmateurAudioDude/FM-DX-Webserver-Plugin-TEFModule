@@ -1,7 +1,6 @@
 /*
     Frequencies that are allowed outside the tuning limits of the Webserver. The Webserver
     still does all of its other checks, such as the tuner lock, for these frequencies.
-    While the limits are on, commands that would get around them are blocked.
     Spectrum scans and the Scanner plugin can be turned off while the tuner is on one of them.
 */
 
@@ -12,6 +11,7 @@ const { dataToSend } = require('../../server/datahandler');
 
 const ENTRY = /^(\d{1,3}(?:\.\d+)?)(?:\s*-\s*(\d{1,3}(?:\.\d+)?))?$/;   // 119.8 or 118-137, in MHz
 const TUNING_TIME = 500;   // Until the Webserver knows the new frequency
+const LATE_TIME = 3000;    // Scanner can still step on from a frequency that the tuner has left
 
 // The commands for the tuner and the requests of the page. Scanner only seeks with K if it is set to,
 // the original version with C, which is the rotator here. So the request is what counts for it
@@ -30,9 +30,7 @@ const SWITCHES = {
 
 const kHz = (text) => Math.round(Number(text) * 1000);
 
-// The Webserver only checks T. M goes to the last AM or FM frequency and K is seek.
-// T1000e2 is 100 MHz for the Webserver but 1 MHz for the tuner.
-function isBypass(text) {
+function isIgnored(text) {
     const lines = text.split(/[\r\n]+/).filter((line) => line.trim());
     return lines.some((line) => /^\s*[MK]/.test(line)
         || (/^\s*T/.test(line) && (lines.length > 1 || !/^T\d+(\.\d+)?\s*$/.test(line))));
@@ -42,10 +40,12 @@ module.exports = (tuner, wss, pluginsWss) => {
     let ranges = [];
     let active = '';
     let sent = { frequency: 0, time: 0 };
+    let exceptionTime = 0;
     const off = new Set();
 
     const isException = (frequency) => ranges.some(([from, to]) => frequency >= from && frequency <= to);
-    const getBlocked = () => (off.size && isException(Date.now() - sent.time < TUNING_TIME ? sent.frequency : kHz(dataToSend.freq)) ? [...off] : []);
+    const isOnException = () => isException(Date.now() - sent.time < TUNING_TIME ? sent.frequency : kHz(dataToSend.freq));
+    const getBlocked = () => (off.size && isOnException() ? [...off] : []);
 
     function isOutside(frequency) {
         const { tuningLimit, tuningLowerLimit, tuningUpperLimit } = serverConfig.webserver;
@@ -85,7 +85,7 @@ module.exports = (tuner, wss, pluginsWss) => {
             if (event !== 'message' || !serverConfig.webserver.tuningLimit) return pass();
 
             const text = String(message);
-            if (isBypass(text)) return true;
+            if (isIgnored(text)) return true;
 
             const frequency = /^T(\d+)\s*$/.exec(text);
             return frequency && isException(Number(frequency[1])) ? withoutLimit(pass) : pass();
@@ -113,8 +113,10 @@ module.exports = (tuner, wss, pluginsWss) => {
         filter(text) {
             const frequency = Number(/^\s*T(\d+)/m.exec(text)?.[1]);
             if (frequency > 0) {    // T0 stays where it is
-                // From a search of Scanner that was already running, the Webserver stops visitors itself
-                if (getBlocked().includes(SWITCHES.scanner) && isOutside(frequency)) return '';
+                if (isOnException()) exceptionTime = Date.now();
+                const isLate = Date.now() - exceptionTime < LATE_TIME;
+                // From a search of Scanner that was already running
+                if (off.has(SWITCHES.scanner) && isLate && isOutside(frequency)) return '';
                 sent = { frequency, time: Date.now() };
             }
             return getBlocked().reduce((rest, { lines }) => rest.replace(lines, ''), text);

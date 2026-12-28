@@ -53,12 +53,13 @@ const features = {
     mpxSpectrum: require('./mpx')(tuner, pluginsApi.getPluginsWss?.(), crystal.getPpm),
     ft8Decoder: require('./ft8')(tuner, pluginsApi.getPluginsWss?.())
 };
-const featureList = [...Object.values(features), crystal];
+const exact = require('./exact')(tuner, pluginsApi.getWss?.());
+const featureList = [...Object.values(features), crystal, exact];
 
 require('./guard')(tuner, pluginsApi.getWss?.());
 const tuning = require('./tuning')(tuner, pluginsApi.getWss?.(), pluginsApi.getPluginsWss?.());
 pluginsApi.isTuningException = tuning.isException;   // In kHz, for Region Restrict
-require('./output')(pluginsApi, tuning.filter);
+require('./output')(pluginsApi, (text) => tuning.filter(exact.filter(text)));
 
 const originalHandleData = dataHandler.handleData;
 

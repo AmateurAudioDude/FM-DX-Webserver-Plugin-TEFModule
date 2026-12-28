@@ -318,22 +318,25 @@ module.exports = (tuner, pluginsWss, getPpm) => {
         logCanvas();
     }
 
-    // The Webserver would send the request on to every visitor
+    function getRequest(message) {
+        if (!message.includes(MESSAGE) && !message.includes('\\u')) return null;
+        try {
+            const request = JSON.parse(String(message));
+            return request?.type === MESSAGE ? request : null;
+        } catch {
+            return null;
+        }
+    }
+
     function watch(ws) {
         const emit = ws.emit;
 
         ws.emit = function (event, message, ...rest) {
             if (event === 'close') removeViewer(ws);
-            if (event === 'message' && message.length < 100) {
-                try {
-                    const { type, value } = JSON.parse(String(message));
-                    if (type === MESSAGE) {
-                        setViewer(ws, Object(value));
-                        return true;
-                    }
-                } catch {}
-            }
-            return emit.call(this, event, message, ...rest);
+            const asked = event === 'message' ? getRequest(message) : null;
+            if (!asked) return emit.call(this, event, message, ...rest);
+            setViewer(ws, Object(asked.value));
+            return true;
         };
     }
 
