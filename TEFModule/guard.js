@@ -1,12 +1,13 @@
 /*
-    Only admins can send every N command. Visitors have the ones of the page: Nd (mode) and
-    Nf (fine tuning). The Webserver doesn't know N and would let all of them through.
-    Plugins on the server are not limited, they don't use these connections.
+    Only admins can send every N command. Visitors have the ones of the page: Nd (mode), Nb (the
+    mode also from 46 MHz to fmOnlyFromMhz) and Nf (fine tuning). The Webserver doesn't know N and
+    would let all of them through. Plugins on the server are not limited, they don't use these
+    connections.
 */
 
 'use strict';
 
-const ALLOWED = /^N(d[0-5]|f-?\d{1,3})$/;
+const ALLOWED = /^N(d[0-5]|b[01]|f-?\d{1,3})$/;
 
 module.exports = (tuner, wss) => {
     function isBlocked(message) {

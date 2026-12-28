@@ -82,7 +82,7 @@ module.exports = () => {
                 const newKhz = parseInt(line.slice(1), 10);
                 if (Math.abs(newKhz - khz) > 1) stop();
                 khz = newKhz;
-            } else if (line === 'OK' || /^Nd[0-4]$/.test(line)) {
+            } else if (line === 'OK' || /^N(d[0-4]|b[01])$/.test(line)) {
                 stop();
             }
             return false;

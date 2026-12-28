@@ -6,7 +6,8 @@
 */
 
 // SSB, CW, narrow FM and synchronous AM: outside the FM band the cEQ and iMS buttons make room for
-// the modes and the fine tuning, and the bandwidth list gets the ones for the mode
+// the modes and the fine tuning, and the bandwidth list gets the ones for the mode. From 46 MHz to
+// fmOnlyFromMhz the modes are next to WFM, where the two buttons and the bandwidths of FM stay
 (() => {
     'use strict';
 
@@ -15,9 +16,9 @@
     const SEND_INTERVAL = 100;  // ms
     const ANSWER_TIME = 1500;   // ms, the tuner needs half a second for some changes
 
-    const AM = 0, USB = 1, LSB = 2, NFM = 3, SAM = 4, CW = 5;
-    const MODES = ['AM', 'USB', 'LSB', 'NFM', 'SAM', 'CW'];
-    const MENU_ORDER = [AM, SAM, USB, LSB, CW, NFM];
+    const AM = 0, USB = 1, LSB = 2, NFM = 3, SAM = 4, CW = 5, WFM = 6;
+    const MODES = ['AM', 'USB', 'LSB', 'NFM', 'SAM', 'CW', 'WFM'];
+    const MENU_ORDER = [WFM, AM, SAM, USB, LSB, CW, NFM];
     const WIDTHS = [
         [200, '200 Hz', [CW]],
         [1500, '1.5 kHz', [USB, LSB, CW]],
@@ -39,8 +40,10 @@
         [17000, '17 kHz', [AM, SAM, NFM]]
     ];
     const hasFineTuning = (mode) => [USB, LSB, CW].includes(mode);
+    let lowEnd = 0;             // kHz, 0 when the firmware has only FM from 46 to 108 MHz
+    const isShared = (khz) => khz >= 46000 && khz < lowEnd;     // WFM or the other modes
     const isFmBand = (khz) => khz >= 46000 && khz <= 108000;
-    const canTune = (khz) => (khz >= 10 && khz <= 32760) || (khz > 108000 && khz <= 327100);
+    const canTune = (khz) => (khz >= 10 && khz <= 32760) || isShared(khz) || (khz > 108000 && khz <= 327100);
 
     const style = document.createElement('style');
     style.textContent = `
@@ -54,8 +57,14 @@
         .dropdown.ssb-mode { width: 100%; height: 48px; }
         .button-eq > .ssb-mode.ssb-beside { width: calc(100% - 15px); margin-left: 0; }
         .button-eq.ssb-wide { width: 100%; }
+        .ssb-mode.ssb-first { order: -1; flex: 0 0 65px; margin: 0 15px 0 0; }
+        .button-eq.ssb-shared { display: flex; flex: 1 1 80px; }
+        .button-eq.ssb-shared > .data-eq { flex: 1; min-width: 0; }
+        .data-ant:has(~ .button-eq.ssb-shared), .button-eq.ssb-shared ~ .button-ims { flex: 1 1 0; }
 
         @media (min-width: 1181px) {
+            .data-ant ~ .button-eq.ssb-shared { flex: 0 0 140px; }
+            .data-ant ~ .button-eq.ssb-shared ~ .button-ims { flex: 0 0 60px; }
             .button-eq.ssb-wide { flex: 0 0 80px; }
             .button-eq:has(> .ssb-beside) { flex: 0 0 80px; }
             .button-ims:has(> .ssb-fine:not(.ssb-hidden)) { flex: 0 0 120px; }
@@ -73,19 +82,20 @@
         }
 
         #popup-panel-mobile-settings .ssb-mode { width: 150px; margin: 0 5px; }
+        #popup-panel-mobile-settings .ssb-mode.ssb-first { flex: 0 0 80px; margin: 0 10px 0 0; }
         #popup-panel-mobile-settings .ssb-fine { width: 170px; margin: 0 5px; }
     `;
     document.head.appendChild(style);
 
     const modeMenus = [], fineControls = [], widthMenus = [];
-    const local = { mode: AM, khz: 0, hz: 0 };
+    const local = { mode: AM, khz: 0, hz: 0, low: false };      // low = not WFM where both are possible
+    let hasModes = false;
     const asked = new Set();    // Frequencies from here that the tuner has not answered yet
     let holdUntil = 0;
     let tunedKhz = 0;
     let serverKhz = 0;
     let sendTimer = null;
     let lastSent = 0;
-    let active = false;
     let pageReady = false;
 
     function send(command) {
@@ -93,9 +103,14 @@
     }
 
     function selectMode(mode) {
-        Object.assign(local, { mode, hz: 0 });
+        const low = isShared(local.khz) ? mode !== WFM : local.low;
+        if (mode !== WFM) {
+            local.mode = mode;
+            send(`Nd${mode}`);
+        }
+        if (low !== local.low) send(low ? 'Nb1' : 'Nb0');
+        Object.assign(local, { low, hz: 0 });
         holdUntil = Date.now() + ANSWER_TIME;
-        send(`Nd${mode}`);
         show();
     }
 
@@ -134,7 +149,7 @@
         menu.innerHTML = `<input type="text" placeholder="AM" readonly tabindex="0" aria-label="Mode">
             <ul class="options open-top" tabindex="-1">${MENU_ORDER.map((mode) => `<li data-value="${mode}" class="option" tabindex="0">${MODES[mode]}</li>`).join('')}</ul>`;
         menu.querySelectorAll('li').forEach((item, n) => item.addEventListener('click', () => selectMode(MENU_ORDER[n])));
-        modeMenus.push(menu);
+        modeMenus.push({ menu, wide: menu.querySelector(`[data-value="${WFM}"]`) });
         return menu;
     }
 
@@ -179,17 +194,23 @@
     document.querySelectorAll('.data-bw').forEach(addWidths);
 
     function show() {
+        const shared = hasModes && isShared(local.khz);
+        const active = shared ? local.low : hasModes && !isFmBand(local.khz);
         const fine = active && hasFineTuning(local.mode);
         filters.forEach((button) => button.classList.toggle('ssb-hidden', active));
         if (cells.eq && cells.ims) {
             cells.eq.classList.toggle('ssb-wide', active && !fine);
+            cells.eq.classList.toggle('ssb-shared', shared && !active);
             cells.ims.classList.toggle('ssb-hidden', active && !fine);
         }
 
-        modeMenus.forEach((menu) => {
-            menu.classList.toggle('ssb-hidden', !active);
+        modeMenus.forEach(({ menu, wide }) => {
+            menu.classList.toggle('ssb-hidden', !active && !shared);
             menu.classList.toggle('ssb-beside', fine);
-            menu.querySelector('input').value = MODES[local.mode];
+            menu.classList.toggle('ssb-first', shared && !active);
+            menu.querySelector('input').value = MODES[active ? local.mode : WFM];
+            wide.classList.toggle('ssb-hidden', !shared);
+            if (pageReady) wide.classList.toggle('option', shared);
         });
         fineControls.forEach((control) => {
             control.classList.toggle('ssb-hidden', !fine);
@@ -220,7 +241,8 @@
         if (!data) return;
 
         const khz = Math.round(Number(data.freq) * 1000);
-        const answered = data.demod === local.mode && khz === local.khz && data.fine === local.hz;
+        const low = data.lowDemod === true;
+        const answered = data.demod === local.mode && khz === local.khz && data.fine === local.hz && low === local.low;
         const tunedElsewhere = khz !== serverKhz && !asked.has(khz);
         serverKhz = khz;
         if (answered || tunedElsewhere) holdUntil = 0;
@@ -228,12 +250,13 @@
             clearTimeout(sendTimer);
             sendTimer = null;
             asked.clear();
-            Object.assign(local, { mode: data.demod || AM, khz, hz: data.fine || 0 });
+            Object.assign(local, { mode: data.demod || AM, khz, hz: data.fine || 0, low });
             tunedKhz = khz;
         }
-        active = data.demod !== undefined && khz > 0 && !isFmBand(khz);
+        hasModes = data.demod !== undefined && khz > 0;
+        lowEnd = data.lowEnd || 0;
 
-        const state = JSON.stringify([active, local]);
+        const state = JSON.stringify([hasModes, lowEnd, local]);
         if (state === shown) return;
         shown = state;
         show();
@@ -367,8 +390,8 @@
     }
 
     function show(data) {
-        const khz = Number(data.freq) * 1000;
-        isFm = khz >= 46000 && khz <= 108000;
+        const khz = Math.round(Number(data.freq) * 1000);
+        isFm = khz >= 46000 && khz <= 108000 && !(data.lowDemod && khz < data.lowEnd);
         const now = Date.now();
         const value = data.deviation / 10;
         if (data.freq !== tuned || value < 0) peak = -1;

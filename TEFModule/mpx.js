@@ -12,6 +12,7 @@ const path = require('path');
 
 const { dataToSend } = require('../../server/datahandler');
 const { serverConfig } = require('../../server/server_config');
+const { isFm } = require('./band');
 const { SAMPLES, getScale } = require('./mpx_math');
 const createLevels = require('./mpx_levels');
 const createScope = require('./mpx_scope');
@@ -31,8 +32,6 @@ const RETRY_LATER = 30000;
 const PAUSE = 250;
 const SETTLE_TIME = 150;            // After tuning
 const MAX_BUFFERED = 64 * 1024;     // Bytes, a slow connection misses pictures
-const LOWEST_FREQUENCY = 46000;
-const HIGHEST_FREQUENCY = 108000;
 const DEFAULT_OFFSET = 0.35;        // kHz, the chip gives everything this much too low, measured on one V205
 const MOST_OFFSET = 10;
 const PIECES = 4;                   // Snapshots for the spectrum
@@ -140,8 +139,7 @@ module.exports = (tuner, pluginsWss, getPpm) => {
             return;
         }
 
-        const khz = getKhz();
-        if (!(khz >= LOWEST_FREQUENCY && khz <= HIGHEST_FREQUENCY)) {
+        if (!isFm(getKhz() / 1000)) {
             setStatus('range');
             waiting = false;
             unanswered = 0;
@@ -389,7 +387,7 @@ module.exports = (tuner, pluginsWss, getPpm) => {
                 const khz = parseInt(line.slice(1), 10);
                 if (khz !== frequency) startOver();
                 frequency = khz;
-            } else if (line.startsWith('Z')) {
+            } else if (/^[ZM]/.test(line)) {
                 startOver();
             } else if (enabled && line.startsWith('Nm')) {
                 handleMpxLine(line.slice(2));

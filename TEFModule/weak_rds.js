@@ -8,14 +8,13 @@
 'use strict';
 
 const dataHandler = require('../../server/datahandler');
+const { isFm } = require('./band');
 const { WeakRds, MODES } = require('./decoder');
 
 const DEFAULT_MODE = 'max';
 const NO_BITS_TIMEOUT = 3000;       // Ask for the raw bits after this long without them
 const MAX_REQUESTS = 5;
 const RETRY_LATER = 60000;
-const LOWEST_FM_FREQUENCY = 46;
-const HIGHEST_FM_FREQUENCY = 108;
 
 module.exports = (tuner) => {
     let mode = false;
@@ -33,8 +32,6 @@ module.exports = (tuner) => {
         decoder.clear();
         lines = [];
     }
-
-    const isFm = (mhz) => mhz >= LOWEST_FM_FREQUENCY && mhz <= HIGHEST_FM_FREQUENCY;
 
     // Tuning to the same frequency makes the Webserver clear the RDS that came from the other decoder
     function clearPage() {
@@ -97,7 +94,7 @@ module.exports = (tuner) => {
                 const newFrequency = parseInt(line.slice(1), 10);
                 if (newFrequency !== frequency) startOver();
                 frequency = newFrequency;
-            } else if (line.startsWith('Z')) {
+            } else if (/^[ZM]/.test(line)) {
                 startOver();
             }
             return false;

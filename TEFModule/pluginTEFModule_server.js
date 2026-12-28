@@ -96,7 +96,7 @@ function loadConfig() {
     const names = Object.keys(features);
     const defaults = {
         ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])),
-        crystalPpm: 0, mpxOffsetKhz: features.mpxSpectrum.defaultOffset, tuningExceptions: [], tuningExceptionsScan: true, tuningExceptionsScanner: true
+        fmOnlyFromMhz: features.ssb.defaultEnd, crystalPpm: 0, mpxOffsetKhz: features.mpxSpectrum.defaultOffset, tuningExceptions: [], tuningExceptionsScan: true, tuningExceptionsScanner: true
     };
     if (readable && Object.keys(defaults).some((name) => config[name] === undefined)) {
         const complete = { ...defaults, ...config };
@@ -113,6 +113,7 @@ function loadConfig() {
         feature.setEnabled(state);
     }
     active = states;
+    features.ssb.setEnd(config.fmOnlyFromMhz);
     crystal.setPpm(config.crystalPpm ?? 0);
     features.mpxSpectrum.setOffset(config.mpxOffsetKhz);
     tuning.setExceptions(config.tuningExceptions);

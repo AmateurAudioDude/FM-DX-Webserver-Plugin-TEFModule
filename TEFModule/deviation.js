@@ -7,6 +7,7 @@
 'use strict';
 
 const { dataToSend } = require('../../server/datahandler');
+const { isFm } = require('./band');
 
 const FIELD = 6;
 const LINES = 5;                    // Not every line reaches the visitors, so the highest of these
@@ -37,9 +38,7 @@ module.exports = () => {
                 const value = parseInt(line.split(',')[FIELD], 10);
                 if (Number.isNaN(value)) return false;
 
-                const mhz = Number(dataToSend.freq);
-                const isFm = mhz >= 46 && mhz <= 108;
-                const usable = Date.now() >= quietUntil && (isFm || !dataToSend.demod);
+                const usable = Date.now() >= quietUntil && (isFm(Number(dataToSend.freq)) || !dataToSend.demod);
                 values = usable ? [...values, value].slice(-LINES) : [];
                 dataToSend.deviation = Math.max(-1, ...values);
             }
