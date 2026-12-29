@@ -52,7 +52,8 @@ const features = {
     fmNarrowBandwidths: require('./narrow')(tuner),
     noiseQuieting: require('./quiet')(tuner),
     mpxSpectrum: require('./mpx')(tuner, pluginsApi.getPluginsWss?.(), crystal.getPpm),
-    ft8Decoder: require('./ft8')(tuner, pluginsApi.getPluginsWss?.(), path.join(configFolderPath, 'TEFModule'))
+    ft8Decoder: require('./ft8')(tuner, pluginsApi.getPluginsWss?.(), path.join(configFolderPath, 'TEFModule')),
+    noiseBlankerButton: require('./blanker')(tuner, saveSetting)
 };
 const exact = require('./exact')(tuner, pluginsApi.getWss?.());
 const featureList = [...Object.values(features), crystal, exact];
@@ -60,7 +61,7 @@ const featureList = [...Object.values(features), crystal, exact];
 require('./guard')(tuner, pluginsApi.getWss?.());
 const tuning = require('./tuning')(tuner, pluginsApi.getWss?.(), pluginsApi.getPluginsWss?.());
 pluginsApi.isTuningException = tuning.isTunedException;     // In kHz, for Region Restrict
-require('./output')(pluginsApi, (text) => tuning.filter(exact.filter(text)));
+require('./output')(pluginsApi, (text) => features.noiseBlankerButton.filter(tuning.filter(exact.filter(text))));
 
 const originalHandleData = dataHandler.handleData;
 
@@ -89,6 +90,7 @@ const defaults = {
     crystalPpm: 0,
     mpxOffsetKhz: features.mpxSpectrum.defaultOffset,
     loudnessOffsetDb: features.mpxSpectrum.defaultLoudnessOffset,
+    noiseBlanker: {},
     tuningExceptions: [],
     tuningExceptionsScan: true,
     tuningExceptionsScanner: true,
@@ -105,6 +107,10 @@ function readConfig() {
         if (text === 'true' || text === 'false') config[name] = text === 'true';
     }
     return config;
+}
+
+function saveSetting(name, value) {
+    fs.writeFileSync(configFilePath, JSON.stringify({ ...readConfig(), [name]: value }, null, 2));
 }
 
 let version = '';
@@ -152,6 +158,7 @@ function loadConfig() {
     crystal.setPpm(config.crystalPpm ?? 0);
     features.mpxSpectrum.setOffset(config.mpxOffsetKhz);
     features.mpxSpectrum.setLoudnessOffset(config.loudnessOffsetDb);
+    features.noiseBlankerButton.setSaved(config.noiseBlanker);
     tuning.setExceptions(config.tuningExceptions);
     tuning.setAllowed('scan', config.tuningExceptionsScan);
     tuning.setAllowed('scanner', config.tuningExceptionsScanner);

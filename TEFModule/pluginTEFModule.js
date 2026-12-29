@@ -448,11 +448,11 @@
     }, 100);
 })();
 
-// MPX spectrum and the list of FT8 stations, each in its own file that is only loaded when the setting is on
+// MPX spectrum, the list of FT8 stations and the noise blanker settings, each in its own file that is only loaded when the setting is on
 (() => {
     'use strict';
 
-    for (const [name, file] of [['mpxSpectrum', 'mpx_page.js'], ['ft8', 'ft8_page.js']]) {
+    for (const [name, file] of [['mpxSpectrum', 'mpx_page.js'], ['ft8', 'ft8_page.js'], ['blanker', 'blanker_page.js']]) {
         const check = setInterval(() => {
             if (window.parsedData?.[name] !== true) return;
             clearInterval(check);

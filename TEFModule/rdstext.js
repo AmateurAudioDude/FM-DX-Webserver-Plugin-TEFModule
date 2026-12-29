@@ -31,6 +31,7 @@ const TYPE_SHARES = { 0: 0.3, 1: 0.03, 4: 0.3 };    // 0A, 0B and 2A, which have
 const OTHER_SHARES = 0.37 / 29;
 const RECEPTION_CHANGE = 0.2;       // How often the reception is different in the next block
 const RECEPTION_MEMORY = 60;        // Groups that the usual reception follows
+const LEAST_RECEPTION = 1e-12;      // Hours of perfect reception would make the others 0 for good
 
 const LEVELS = 27;
 const MOST_ERRORS = 13;             // More is the same upside down
@@ -194,7 +195,10 @@ class RdsText extends RdsRaw {
 
         this.nextBlock();
         this.observe(errorChances[distance(toLevels(this.words[0]), toLevels(makeBlock(0, station)))]);
-        for (let i = 0; i < RATES.length; i++) this.usualReception[i] += (this.reception[i] - this.usualReception[i]) / RECEPTION_MEMORY;
+        for (let i = 0; i < RATES.length; i++) {
+            const usual = this.usualReception[i] + (this.reception[i] - this.usualReception[i]) / RECEPTION_MEMORY;
+            this.usualReception[i] = Math.max(usual, LEAST_RECEPTION);
+        }
 
         this.nextBlock();
         const levels = toLevels(this.words[1]);

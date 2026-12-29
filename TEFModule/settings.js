@@ -35,6 +35,10 @@ const SETTINGS = [
         hint: 'Adds 28, 32, 36, 42 and 48 kHz to the bandwidth list.'
     },
     {
+        tab: 'General', key: 'noiseBlankerButton', type: 'boolean', label: 'Noise Blanker Button',
+        hint: 'Shows "Blanker" with the plugin buttons, for admins only, to change and save the noise blanker settings. Saved settings are also used without the button.'
+    },
+    {
         tab: 'MPX', section: 'MPX Graph', key: 'mpxSpectrum', type: 'boolean', label: 'MPX Spectrum',
         hint: 'MPX spectrum, oscilloscope and levels on the main page, without a soundcard.'
     },

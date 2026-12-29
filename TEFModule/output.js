@@ -16,8 +16,9 @@ module.exports = (pluginsApi, filter) => {
 
         const write = output.write;
         output.write = function (data, ...rest) {
-            const text = typeof data === 'string' ? filter(data) : data;
-            return text === '' ? true : write.call(this, text, ...rest);
+            const text = typeof data === 'string' ? data : Buffer.from(data).toString();
+            const passed = filter(text);
+            return passed === '' ? true : write.call(this, passed === text ? data : passed, ...rest);
         };
         filtered.add(output.write);
     }
