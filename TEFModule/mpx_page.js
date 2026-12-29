@@ -2,7 +2,8 @@
     Page part of the MPX spectrum, see mpx.js. The graph takes the place of the signal graph
     while it is open. Everything else in that place is only made invisible, so it goes on as
     before when the graph closes. A phone has no signal graph and no plugin buttons, so there
-    a row with the levels opens it.
+    a row with the levels opens it. mpx_spectrum.js calculates the spectrum beside the page, as
+    that takes too long for the page itself on slow phones.
 */
 
 (() => {
@@ -20,11 +21,10 @@
     // As in mpx_spectrum.js
     const LAST_KHZ = 73;
     const LOWEST_DB = -100;
-    const STEPS = 2;
-    const RISE_TIME = 60;           // ms
-    const FALL_TIME = 250;          // ms
+    const DECAYS = { fast: [30, 100], medium: [60, 250], slow: [120, 1000] };   // ms to rise and to fall
+    const GLIDE = 1.1;              // Times the gap between two pictures, a bit longer as some come late
+    const LONGEST_GAP = 1000;       // ms
 
-    const FLOORS = [-60, -70, -80, -90, -100];
     const DB_STEP = 20;
     const MARKERS = [[19, '19 kHz (Pilot)', '19k'], [38, '38 kHz', '38k'], [57, '57 kHz (RDS)', '57k']];
     const STATUS = { range: 'MPX spectrum is only for FM', none: 'No MPX samples from the tuner' };
@@ -33,8 +33,8 @@
     const SCOPE_KHZ = 100;
     const SCOPE_LINES = [75, 0, -75];
     const SCOPE_STEP = 5;           // ms
-    const OLD_WAVES = 2;
-    const OLD_WAVE_TIME = 250;      // ms
+    const OLD_WAVES = 8;
+    const SCOPE_DECAYS = { fast: [40, 120], medium: [80, 300], slow: [120, 600] };  // ms to fade in and out
     const BAND_HOLD = 1500;         // ms, the area between the highest and lowest values
     const BAND_HALF = 3000;         // ms
 
@@ -64,8 +64,8 @@
 
     // Bars with their scale from the bottom to the top. Those with percents can show both units, and pair
     // is the way to the middle of two that share a name
-    const PILOT = { key: 'pilot', name: 'PILOT', at: 32, ticks: [0, 3, 6, 9, 12], highest: 12, digits: 2 };
-    const RDS = { ...PILOT, key: 'rds', name: 'RDS', percents: [0, 4, 8, 12, 16] };
+    const PILOT = { key: 'pilot', name: 'PILOT', at: 32, ticks: [0, 3, 6, 9, 12], percents: [0, 4, 8, 12, 16], highest: 12, digits: 2 };
+    const RDS = { ...PILOT, key: 'rds', name: 'RDS' };
     const MPX = { at: 80, ticks: [0, 25, 50, 75, 100, 125], percents: [0, 25, 50, 75, 100, 125, 150], highest: 125, digits: 1, hold: true };
     const DB_TICKS = [-30, -25, -20, -15, -10, -5, 0];
     const PERCENT_TICKS = [0, 25, 50, 75, 100];
@@ -87,6 +87,7 @@
 
     const MENU = [
         ['scope', 'Oscilloscope'],
+        ['scopeDecay'],
         null,
         ['fill', 'Stronger Fill'],
         ['blur', 'Blur Background'],
@@ -95,9 +96,27 @@
         ['sound', 'Left / Right'],
         ['channel', 'ACI / CCI'],
         ['power', 'MPX Power'],
+        ['loudness', 'Loudness (LKFS)'],
         ['bandwidth', 'Bandwidth'],
         null
     ];
+
+    // Rows of buttons in the menus. Detail and what follows are only for the sharp spectrum
+    const CHOICES = {
+        scopeDecay: ['Oscilloscope Decay', Object.keys(SCOPE_DECAYS)],
+        floor: ['Spectrum Floor (dB)', [-60, -70, -80, -90, -100]],
+        maxKhz: ['Max Frequency (kHz)', [60, LAST_KHZ]],
+        method: ['Method', ['raw', 'smooth', 'sharp']],
+        length: ['Snapshot Length (ms)', [3, 7.6]],
+        snapshots: ['Snapshots', [1, 2, 4, 8, 16]],
+        decay: ['Decay Rate', Object.keys(DECAYS)],
+        window: ['Window', ['none', 'hann', 'blackman']],
+        detail: ['Detail', [50, 100, 200, 300, 450]],
+        width: ['Line Width (Hz)', [400, 200, 100]]
+    };
+    const SPECTRUM_DEFAULTS = { method: 'smooth', length: 7.6, snapshots: 2, decay: 'fast', window: 'hann', detail: 300, width: 100, clean: true };
+    const SHARP_ONLY = ['detail', 'width', 'clean'];
+    const MOST_SNAPSHOTS = 16;
 
     const container = document.querySelector('.canvas-container');
     if (!container) return;
@@ -124,21 +143,26 @@
         .mpx-graph-menu {
             position: fixed; z-index: 1002; min-width: 190px; padding: 4px 0; background: var(--color-1); border: 1px solid var(--color-2);
             border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); font-size: 13px; color: var(--color-5); outline: none;
-            user-select: none; -webkit-user-select: none;
+            user-select: none; -webkit-user-select: none; transition: opacity 0.2s;
+            box-sizing: border-box; max-height: calc(100vh - 16px); overflow-y: auto;
         }
+        .mpx-graph-behind { opacity: 0.5; }
         .mpx-graph-menu > div { padding: 8px 14px; white-space: nowrap; }
         .mpx-graph-menu > [role] { display: flex; align-items: center; gap: 8px; cursor: pointer; outline: none; }
         .mpx-graph-menu > [role]::before { content: ''; width: 14px; font-size: 11px; }
         .mpx-graph-menu > [aria-checked="true"] { font-weight: 600; color: var(--color-main-bright); }
         .mpx-graph-menu > [aria-checked="true"]::before { content: '\\2714'; }
-        .mpx-graph-menu > [role]:hover, .mpx-graph-menu > [role]:focus-visible { background: var(--color-2); }
+        .mpx-graph-menu > [role]:hover, .mpx-graph-menu > [role]:focus-visible, .mpx-graph-menu > [aria-expanded="true"] { background: var(--color-2); }
+        .mpx-graph-menu > [aria-haspopup]::after { content: '\\203A'; margin-left: auto; font-size: 16px; line-height: 13px; }
+        .mpx-graph-menu > [aria-disabled="true"] { opacity: 0.4; pointer-events: none; }
         .mpx-graph-menu > hr { margin: 4px 0; border: 0; border-top: 1px solid var(--color-2); }
-        .mpx-graph-floors { display: flex; gap: 4px; margin-top: 6px; }
-        .mpx-graph-floors button {
+        .mpx-graph-choices { display: flex; gap: 4px; margin-top: 6px; }
+        .mpx-graph-choices button {
             flex: auto; width: auto; height: auto; min-width: 0; padding: 4px 7px; border-radius: 6px; font-size: 12px;
             background: var(--color-2); color: var(--color-5);
         }
-        .mpx-graph-floors button[aria-pressed="true"] { background: var(--color-4); color: var(--color-main); font-weight: 600; }
+        .mpx-graph-choices button[aria-pressed="true"] { background: var(--color-4); color: var(--color-main); font-weight: 600; }
+        [aria-disabled="false"] > .mpx-graph-choices button:disabled { opacity: 0.4; }
 
         #mpx-phone { display: none; }
         @media ${PHONE} {
@@ -171,15 +195,15 @@
     const phone = window.matchMedia(PHONE);
 
     // For new visitors, the browser keeps what they change
-    const DEFAULT_FLOOR = -100;
     const options = {
         scope: false, fill: false, blur: false, levels: true, sides: false, percent: false, sound: true, channel: true,
-        power: true, bandwidth: false, floor: DEFAULT_FLOOR
+        power: true, loudness: false, bandwidth: false, scopeDecay: 'medium', floor: -80, maxKhz: LAST_KHZ, ...SPECTRUM_DEFAULTS
     };
     try {
         const saved = JSON.parse(localStorage.getItem(OPTIONS_KEY));
-        for (const key of Object.keys(options)) if (typeof saved?.[key] === typeof options[key]) options[key] = saved[key];
-        if (!FLOORS.includes(options.floor)) options.floor = DEFAULT_FLOOR;
+        for (const key of Object.keys(options)) {
+            if (CHOICES[key] ? CHOICES[key][1].includes(saved?.[key]) : typeof saved?.[key] === 'boolean') options[key] = saved[key];
+        }
     } catch {}
     canvas.classList.toggle('mpx-graph-blur', options.blur);
 
@@ -198,13 +222,24 @@
 
     let view = options.scope;       // The one that is drawn, it fades out before the other comes
     let viewAlpha = 1;
-    let target = null;              // dB
-    let shown = null;
+    let pieces = [];                // The last snapshots, without the offset of the tuning
+    let series = null, rate = 0;
+    let noFine = false;             // The firmware of the tuner is too old for 7.6 ms
+    let worker = null;
+    let isBusy = false, isLate = false;
+    let calculateAt = 0;
+    let arrivedAt = 0, gap = 0;     // ms, of the snapshots
+    let target = null;              // dB, the last picture
+    let goal = null;                // Glides from picture to picture at an even speed
+    let start = null, startedAt = 0;
+    let shown = null;               // Follows the goal
+    let grid = { first: 0, step: 1 };   // kHz, of the points
     let waves = [];
     let band = { high: 0, low: 0, highAt: 0, lowAt: 0 };
     const meters = {};
     let power = null;
     let noise = null;
+    let shortTerm = null, integrated = null;    // LKFS
     let numbers = {};
     let numbersAt = 0;
     const doubtUntil = {};
@@ -215,7 +250,7 @@
     // What the server sends: the graph with the levels, only the levels of the phone, or nothing
     function getRequest() {
         if (document.hidden) return '';
-        if (isOpen) return JSON.stringify({ type: MESSAGE, value: { view: options.scope ? 'scope' : 'spectrum', sound: options.sound } });
+        if (isOpen) return JSON.stringify({ type: MESSAGE, value: { view: options.scope ? 'scope' : 'spectrum', sound: options.sound, fine: options.length > 3, loudness: options.loudness } });
         return phoneRow?.offsetParent ? JSON.stringify({ type: MESSAGE, value: { view: 'levels' } }) : '';
     }
 
@@ -235,9 +270,13 @@
         url.protocol = url.protocol.replace('http', 'ws');
         const current = socket = new WebSocket(url);
         asked = '';
+        pieces = [];
         current.onopen = () => { if (current === socket) connect(); };
         current.onmessage = ({ data }) => {
-            if (current === socket && data.startsWith(`{"type":"${MESSAGE}"`)) receive(JSON.parse(data).value);
+            if (current !== socket || !data.startsWith(`{"type":"${MESSAGE}"`)) return;
+            const { value } = JSON.parse(data);
+            if (value.view) current.close();    // Only the request itself came back, the server is still starting
+            else receive(value);
         };
         current.onclose = () => {
             if (current !== socket) return;
@@ -266,33 +305,79 @@
         if (value > LIMITS[key]) meter.redUntil = now + LIMIT_TIME;
     }
 
+    const getBytes = (text) => Float32Array.from(atob(text), (char) => char.charCodeAt(0) << 24 >> 24);
+
+    // One calculation at a time, a slow phone then misses pictures
+    function calculate() {
+        if (!pieces.length || performance.now() < calculateAt) return;
+        isLate = isBusy;
+        if (isBusy) return;
+        isBusy = true;
+        worker ??= createWorker();
+        worker.postMessage({ pieces: pieces.slice(-options.snapshots), rate, options });
+    }
+
+    function createWorker() {
+        const created = new Worker('tef-module/mpx_spectrum.js');
+        created.onmessage = ({ data: { points, ...place } }) => {
+            isBusy = false;
+            if (isLate) calculate();
+            if (!pieces.length) return;
+            shown ??= new Float32Array(points.length).fill(LOWEST_DB);
+            if (shown.length !== points.length) shown = points.slice();
+            start = goal?.length === points.length ? goal : points;
+            startedAt = lastFrame;
+            target = points;
+            grid = place;
+        };
+        created.onerror = () => {
+            created.terminate();
+            worker = null;
+            isBusy = false;
+            calculateAt = performance.now() + RECONNECT_TIME;
+        };
+        return created;
+    }
+
     function receive(value) {
         if (value.status) {
             status = STATUS[value.status] || '';
             target?.fill(LOWEST_DB);
+            pieces = [];
             waves = [];
-            power = noise = null;
+            power = noise = shortTerm = integrated = null;
             for (const meter of Object.values(meters)) meter.on = false;
             return;
         }
         status = '';
-        if (value.points) {
-            target = Float32Array.from(atob(value.points), (char) => char.charCodeAt(0) / STEPS + LOWEST_DB);
-            shown ??= new Float32Array(target.length).fill(LOWEST_DB);
+        if (value.samples) {
+            const samples = getBytes(value.samples).map((sample) => sample - value.zero);
+            if (value.series !== series || value.rate !== rate || samples.length !== pieces[0]?.length) pieces = [];
+            ({ series, rate } = value);
+            const now = performance.now(), passed = Math.min(now - arrivedAt, LONGEST_GAP);
+            gap = pieces.length > 1 ? gap + (passed - gap) / 8 : pieces.length ? passed : 0;
+            arrivedAt = now;
+            pieces = [...pieces, samples].slice(-MOST_SNAPSHOTS);
+            calculate();
+            if (noFine !== Boolean(value.noFine)) {
+                noFine = !noFine;
+                updateMenu();
+            }
         }
         if (value.scope) {
-            const values = Float32Array.from(atob(value.scope), (char) => char.charCodeAt(0) << 24 >> 24);
+            const values = getBytes(value.scope);
             const now = performance.now(), high = Math.max(...values), low = Math.min(...values);
             if (high >= band.high) Object.assign(band, { high, highAt: now });
             if (low <= band.low) Object.assign(band, { low, lowAt: now });
             if (waves.length) waves.at(-1).until = now;
-            waves = [...waves, { values, ms: value.ms }].slice(-1 - OLD_WAVES);
+            waves = [...waves, { values, ms: value.ms, from: now }].slice(-1 - OLD_WAVES);
         }
         if (value.levels) {
             for (const key of ['pilot', 'peak', 'high', 'low', 'rds']) setMeter(key, value.levels[key]);
             for (const key of ['left', 'right']) if (value.levels[key] !== undefined) setMeter(key, value.levels[key]);
             power = value.levels.power ?? null;
             noise = value.levels.noise ?? null;
+            ({ shortTerm = null, integrated = null } = value.levels);
         }
     }
 
@@ -336,7 +421,7 @@
         }
         if (now - numbersAt < NUMBER_TIME) return;
         numbersAt = now;
-        numbers = { power, bandwidth: getBandwidth() };
+        numbers = { power, shortTerm, integrated, bandwidth: getBandwidth() };
         for (const [key, meter] of Object.entries(meters)) {
             // The peaks are the highest of a second, the others are steady enough
             if (key in LIMITS) {
@@ -434,7 +519,7 @@
     }
 
     function drawSpectrum({ left, right }, bottom, height, color) {
-        const getX = (khz) => left + khz / LAST_KHZ * (right - left);
+        const getX = (khz) => left + khz / options.maxKhz * (right - left);
         const getY = (db) => EDGE.top + Math.min(1, Math.max(0, db / options.floor)) * (bottom - EDGE.top);
         const lines = [];
         for (let db = 0; db > options.floor; db -= DB_STEP) lines.push(db);
@@ -445,16 +530,21 @@
 
         if (shown) {
             const line = new Path2D();
-            shown.forEach((db, i) => line.lineTo(getX((i + 0.5) * LAST_KHZ / shown.length), getY(db)));
+            shown.forEach((db, i) => line.lineTo(getX(grid.first + i * grid.step), getY(db)));
             const area = new Path2D(line);
-            area.lineTo(right, bottom);
-            area.lineTo(left, bottom);
+            area.lineTo(getX(grid.first + (shown.length - 1) * grid.step), bottom);
+            area.lineTo(getX(grid.first), bottom);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(left - 1, 0, right - left + 2, height);
+            ctx.clip();
             ctx.fillStyle = color(options.fill ? '--color-4-transparent' : '--color-1-transparent');
             ctx.fill(area);
             ctx.strokeStyle = color('--color-4');
             ctx.lineWidth = 1.5;
             ctx.lineJoin = 'round';
             ctx.stroke(line);
+            ctx.restore();
         }
         if (status) return;
 
@@ -476,8 +566,9 @@
     // The highest point near the mouse
     function drawHover(left, right, getX, getY, color) {
         if (hoverX === null || !shown || hoverX < left || hoverX > right) return;
-        const toPoint = (x) => (x - left) / (right - left) * shown.length;
-        const first = Math.max(0, Math.floor(toPoint(hoverX - HOVER_REACH))), last = Math.min(shown.length - 1, Math.floor(toPoint(hoverX + HOVER_REACH)));
+        const end = Math.min(shown.length - 1, Math.floor((options.maxKhz - grid.first) / grid.step));
+        const toPoint = (x) => Math.min(end, Math.max(0, Math.round(((x - left) / (right - left) * options.maxKhz - grid.first) / grid.step)));
+        const first = toPoint(hoverX - HOVER_REACH), last = toPoint(hoverX + HOVER_REACH);
         let best = first;
         for (let i = first; i <= last; i++) if (shown[i] > shown[best]) best = i;
 
@@ -486,10 +577,10 @@
         for (let i = Math.max(0, best - 1); i <= Math.min(shown.length - 1, best + 1); i++) {
             const share = 10 ** (shown[i] / 10);
             sum += share;
-            place += share * (i + 0.5);
+            place += share * i;
         }
-        const khz = place / sum * LAST_KHZ / shown.length, db = shown[best];
-        const x = getX((best + 0.5) * LAST_KHZ / shown.length), y = getY(db);
+        const khz = grid.first + place / sum * grid.step, db = shown[best];
+        const x = getX(grid.first + best * grid.step), y = getY(db);
         ctx.fillStyle = color('--color-text');
         ctx.beginPath();
         ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
@@ -535,9 +626,9 @@
         ctx.strokeStyle = color('--color-4');
         ctx.lineWidth = 1.2;
         ctx.lineJoin = 'round';
-        const alpha = ctx.globalAlpha;
-        for (const { values, until } of waves) {
-            ctx.globalAlpha = alpha * (until ? 0.5 * Math.exp(-(now - until) / OLD_WAVE_TIME) : 1);
+        const alpha = ctx.globalAlpha, [fadeIn, fadeOut] = SCOPE_DECAYS[options.scopeDecay];
+        for (const { values, from, until = now } of waves) {
+            ctx.globalAlpha = alpha * (1 - Math.exp(-Math.max(0, now - from) / fadeIn)) * Math.exp(-Math.max(0, now - until) / fadeOut);
             if (ctx.globalAlpha < 0.02) continue;
             const line = new Path2D();
             values.forEach((khz, i) => line.lineTo(left + (i + 0.5) / values.length * (right - left), getY(khz)));
@@ -547,26 +638,29 @@
     }
 
     // One below the other in the corner
-    function drawCorner({ right }, color) {
-        const rows = [];
+    function drawCorner({ left, right }, color) {
+        const rows = [], isNarrow = right - left < 400;
         if (options.power) rows.push(['Power', `${Number.isFinite(numbers.power) && numbers.power >= 0 ? '+' : ''}${getNumber('power', 1)}`, 'dBr']);
+        if (options.loudness) rows.push([isNarrow ? 'S' : 'Short-term', getNumber('shortTerm', 1), 'LKFS'], [isNarrow ? 'I' : 'Integrated', getNumber('integrated', 1), 'LKFS']);
         if (options.bandwidth) rows.push(['BW', getNumber('bandwidth', 0), 'kHz']);
         ctx.textAlign = 'right';
         ctx.fillStyle = color('--color-5');
+        ctx.font = '12px "Titillium Web", sans-serif';
+        const end = right - (options.loudness ? 11 + ctx.measureText('LKFS').width : 31);
         rows.forEach(([name, value, unit], i) => {
             const y = EDGE.top + 9 + i * CORNER_ROW;
             ctx.font = '12px "Titillium Web", sans-serif';
             ctx.fillText(unit, right - 6, y);
             ctx.font = '600 16px "Titillium Web", sans-serif';
             ctx.save();
-            if (name === 'Power' && doubts.length) ctx.globalAlpha *= DOUBT_ALPHA;
-            ctx.fillText(value, right - 31, y);
+            if (name !== 'BW' && doubts.length) ctx.globalAlpha *= DOUBT_ALPHA;
+            ctx.fillText(value, end, y);
             ctx.restore();
             const size = ctx.measureText(value).width;
             ctx.font = '12px "Titillium Web", sans-serif';
-            ctx.fillText(name, right - 37 - size, y);
+            ctx.fillText(name, end - 6 - size, y);
         });
-        if (options.levels || options.sound || options.power || phoneRow?.offsetParent) drawDoubts(right - 6, EDGE.top + 9 + rows.length * CORNER_ROW);
+        if (options.levels || options.sound || options.power || options.loudness || phoneRow?.offsetParent) drawDoubts(right - 6, EDGE.top + 9 + rows.length * CORNER_ROW);
     }
 
     function drawDoubts(right, y) {
@@ -622,7 +716,12 @@
         const passed = now - lastFrame;
         if (passed < FRAME_TIME - 5) return;
         lastFrame = now;
-        shown?.forEach((db, i) => { shown[i] = follow(db, target[i], passed, RISE_TIME, FALL_TIME); });
+        if (shown) {
+            const [rise, fall] = DECAYS[options.decay];
+            const share = gap ?Math.min(1, (now - startedAt) / (gap * GLIDE)) : 1;
+            goal = target.map((db, i) => start[i] + (db - start[i]) * share);
+            shown = shown.map((db, i) => follow(db, goal[i], passed, rise, fall));
+        }
         if (options.channel) readChannel();
         move(now, Math.min(passed, 1000));
         draw(now, Math.min(passed, 1000));
@@ -671,7 +770,8 @@
         container.classList.remove('mpx-graph-open');
         fadeTimer = setTimeout(() => {
             container.classList.remove('mpx-graph-fade', 'mpx-graph-phone');
-            target = shown = null;
+            target = goal = shown = null;
+            pieces = [];
             waves = [];
             band.high = band.low = 0;
             status = '';
@@ -686,14 +786,112 @@
         try {
             localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
         } catch {}
-        waves = key === 'scope' ? [] : waves;
+        if (key === 'scope') [waves, pieces] = [[], []];
         canvas.classList.toggle('mpx-graph-blur', options.blur);
         connect();
+        calculate();
+        updateMenu();
     }
 
     function closeMenu() {
         menu?.forEach((element) => element.remove());
         menu = null;
+    }
+
+    function updateMenu() {
+        for (const element of menu?.flatMap((list) => [...list.querySelectorAll('[data-key]')]) ?? []) {
+            const { key, value } = element.dataset;
+            const isOff = (SHARP_ONLY.includes(key) && options.method !== 'sharp') || (key === 'scopeDecay' && !options.scope);
+            if (value) {
+                element.setAttribute('aria-pressed', String(options[key]) === value);
+                element.disabled = isOff || (noFine && key === 'length' && value !== '3');
+            } else {
+                if (element.hasAttribute('role')) element.setAttribute('aria-checked', options[key]);
+                element.setAttribute('aria-disabled', isOff);
+            }
+        }
+    }
+
+    function createList(close) {
+        const list = document.createElement('div');
+        list.className = 'mpx-graph-menu';
+        list.tabIndex = -1;
+        list.setAttribute('role', 'menu');
+        list.addEventListener('contextmenu', (event) => event.preventDefault());
+        list.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape') close();
+            if (['Enter', ' '].includes(event.key) && event.target.matches('[role^=menuitem]:not([aria-disabled=true])')) event.target.click();
+            event.stopPropagation();
+        });
+        return list;
+    }
+
+    function addItem(list, name, key, onClick) {
+        const item = document.createElement('div');
+        item.setAttribute('role', key ? 'menuitemcheckbox' : 'menuitem');
+        if (key) item.dataset.key = key;
+        item.tabIndex = 0;
+        item.textContent = name;
+        item.addEventListener('click', onClick);
+        list.appendChild(item);
+        return item;
+    }
+
+    function addChoices(list, key) {
+        const [name, values] = CHOICES[key];
+        const row = document.createElement('div');
+        row.dataset.key = key;
+        row.textContent = name;
+        const choices = document.createElement('div');
+        choices.className = 'mpx-graph-choices';
+        for (const value of values) {
+            const choice = document.createElement('button');
+            choice.dataset.key = key;
+            choice.dataset.value = value;
+            choice.textContent = String(value).replace(/^[a-z]/, (letter) => letter.toUpperCase());
+            choice.addEventListener('click', () => setOption(key, value));
+            choices.appendChild(choice);
+        }
+        row.appendChild(choices);
+        list.appendChild(row);
+    }
+
+    function placeList(list, x, y) {
+        const { width, height } = list.getBoundingClientRect();
+        list.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+        list.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+        list.focus();
+    }
+
+    // Beside the menu. Without room for that it takes its place, at the bottom so that the graph stays visible
+    function openSpectrumMenu(item) {
+        const main = item.parentElement;
+        const close = () => {
+            menu.pop().remove();
+            main.classList.remove('mpx-graph-behind');
+            main.style.visibility = '';
+            item.setAttribute('aria-expanded', false);
+            item.focus();
+        };
+        if (menu.length > 2) {
+            close();
+            return;
+        }
+        const list = createList(close);
+        for (const key of ['method', 'length', 'snapshots', 'decay', 'window', 'detail', 'width']) addChoices(list, key);
+        addItem(list, 'Reduce Noise', 'clean', () => setOption('clean', !options.clean));
+        list.appendChild(document.createElement('hr'));
+        addItem(list, 'Default', null, () => { for (const [key, value] of Object.entries(SPECTRUM_DEFAULTS)) setOption(key, value); });
+        document.body.append(list);
+        menu.push(list);
+        updateMenu();
+        main.classList.add('mpx-graph-behind');
+        item.setAttribute('aria-expanded', true);
+
+        const { left, right } = main.getBoundingClientRect(), { width } = list.getBoundingClientRect();
+        const x = right + width + 10 <= window.innerWidth ? right + 2 : left - width - 2;
+        if (x < 8) main.style.visibility = 'hidden';
+        placeList(list, x, x < 8 ? window.innerHeight : item.getBoundingClientRect().top - 5);
     }
 
     // The backdrop closes it, so nothing listens page-wide
@@ -709,62 +907,32 @@
             if (performance.now() - opened > LONG_PRESS) closeMenu();
         });
 
-        const list = document.createElement('div');
-        list.className = 'mpx-graph-menu';
-        list.tabIndex = -1;
-        list.setAttribute('role', 'menu');
-        list.addEventListener('contextmenu', (event) => event.preventDefault());
-        list.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') closeMenu();
-            if ((event.key === 'Enter' || event.key === ' ') && event.target.getAttribute('role') === 'menuitemcheckbox') event.target.click();
-            event.stopPropagation();
-        });
-
-        const items = {};
+        const list = createList(closeMenu);
         for (const entry of MENU) {
             if (!entry) {
                 list.appendChild(document.createElement('hr'));
                 continue;
             }
             const [key, name] = entry;
+            if (CHOICES[key]) {
+                addChoices(list, key);
+                continue;
+            }
             if (['levels', 'sides'].includes(key) && phoneRow?.offsetParent) continue;
-            const item = document.createElement('div');
-            item.setAttribute('role', 'menuitemcheckbox');
-            item.setAttribute('aria-checked', options[key]);
-            item.tabIndex = 0;
-            item.textContent = name;
-            item.addEventListener('click', () => {
+            addItem(list, name, key, () => {
                 setOption(key, !options[key]);
                 if (key === 'sides' && options.sides) setOption('levels', true);
-                for (const [other, element] of Object.entries(items)) element.setAttribute('aria-checked', options[other]);
             });
-            items[key] = item;
-            list.appendChild(item);
         }
-
-        const floor = document.createElement('div');
-        floor.textContent = 'Spectrum Floor (dB)';
-        const choices = document.createElement('div');
-        choices.className = 'mpx-graph-floors';
-        for (const db of FLOORS) {
-            const choice = document.createElement('button');
-            choice.textContent = db;
-            choice.setAttribute('aria-pressed', db === options.floor);
-            choice.addEventListener('click', () => {
-                setOption('floor', db);
-                for (const other of choices.children) other.setAttribute('aria-pressed', other === choice);
-            });
-            choices.appendChild(choice);
-        }
-        floor.appendChild(choices);
-        list.appendChild(floor);
+        const spectrum = addItem(list, 'Spectrum Settings', null, () => openSpectrumMenu(spectrum));
+        spectrum.setAttribute('aria-haspopup', 'menu');
+        spectrum.setAttribute('aria-expanded', false);
+        for (const key of ['floor', 'maxKhz']) addChoices(list, key);
 
         document.body.append(backdrop, list);
-        const { width, height } = list.getBoundingClientRect();
-        list.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
-        list.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
-        list.focus();
         menu = [backdrop, list];
+        updateMenu();
+        placeList(list, x, y);
     }
 
     // Right-click, or a long press as some touch screens have no event for it

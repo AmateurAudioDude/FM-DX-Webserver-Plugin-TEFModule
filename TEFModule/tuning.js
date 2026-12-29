@@ -8,7 +8,9 @@
 
 const { serverConfig } = require('../../server/server_config');
 const { dataToSend } = require('../../server/datahandler');
+const { isFm } = require('./band');
 
+const FM_STEP = 10;        // kHz, on 50.313 MHz the tuner says 50.310 in FM
 const ENTRY = /^(\d{1,3}(?:\.\d+)?)(?:\s*-\s*(\d{1,3}(?:\.\d+)?))?$/;   // 119.8 or 118-137, in MHz
 const TUNING_TIME = 500;   // Until the Webserver knows the new frequency
 const LATE_TIME = 3000;    // Scanner can still step on from a frequency that the tuner has left
@@ -36,6 +38,8 @@ function isIgnored(text) {
         || (/^\s*T/.test(line) && (lines.length > 1 || !/^T\d+(\.\d+)?\s*$/.test(line))));
 }
 
+const isEntry = (text) => ENTRY.test(text);
+
 module.exports = (tuner, wss, pluginsWss) => {
     let ranges = [];
     let active = '';
@@ -44,7 +48,12 @@ module.exports = (tuner, wss, pluginsWss) => {
     const off = new Set();
 
     const isException = (frequency) => ranges.some(([from, to]) => frequency >= from && frequency <= to);
-    const isOnException = () => isException(Date.now() - sent.time < TUNING_TIME ? sent.frequency : kHz(dataToSend.freq));
+    // For the frequency that the tuner is on
+    function isTunedException(frequency) {
+        const step = isFm(frequency / 1000) ? FM_STEP : 1;
+        return ranges.some(([from, to]) => frequency >= Math.floor(from / step) * step && frequency <= to);
+    }
+    const isOnException = () => isTunedException(Date.now() - sent.time < TUNING_TIME ? sent.frequency : kHz(dataToSend.freq));
     const getBlocked = () => (off.size && isOnException() ? [...off] : []);
 
     function isOutside(frequency) {
@@ -109,7 +118,7 @@ module.exports = (tuner, wss, pluginsWss) => {
     }
 
     return {
-        isException,
+        isTunedException,
         filter(text) {
             const frequency = Number(/^\s*T(\d+)/m.exec(text)?.[1]);
             if (frequency > 0) {    // T0 stays where it is
@@ -134,13 +143,20 @@ module.exports = (tuner, wss, pluginsWss) => {
             if (entries.join() === active) return;
             active = entries.join();
 
-            const valid = entries.filter((entry) => ENTRY.test(entry));
+            const valid = entries.filter(isEntry);
             ranges = valid.map((entry) => {
                 const [, from, to = from] = ENTRY.exec(entry);
                 return [kHz(from), kHz(to)].sort((a, b) => a - b);
             });
 
-            for (const entry of entries.filter((entry) => !ENTRY.test(entry))) {
+            // For the page, no line starts with MHz or the dash
+            if (valid.length && wss) {
+                dataToSend.tuningExceptions = ranges.map((range) => [...new Set(range)].map((khz) => `${khz / 1000}\u00a0MHz`).join('\u00a0-\u00a0')).join(', ');
+            } else {
+                delete dataToSend.tuningExceptions;
+            }
+
+            for (const entry of entries.filter((entry) => !isEntry(entry))) {
                 tuner.logWarn(`Not a frequency or range in MHz in tuningExceptions: ${JSON.stringify(entry)}`);
             }
             if (valid.length && !wss) tuner.logWarn('This Webserver is too old for tuningExceptions');
@@ -148,3 +164,5 @@ module.exports = (tuner, wss, pluginsWss) => {
         }
     };
 };
+
+module.exports.isEntry = isEntry;

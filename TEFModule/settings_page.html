@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>TEF Module - Settings</title>
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        :root {
+            --bg: #0f0f0f;
+            --surface: #181818;
+            --surface2: #202020;
+            --border: #2a2a2a;
+            --text: #e8e8e8;
+            --muted: #858585;
+            --accent: #2ec4b6;
+            --accent-dim: rgba(46,196,182,0.12);
+            --accent-hover: #25a99e;
+            --danger: #c0392b;
+            --success: #1e8c6e;
+        }
+        body { font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+        header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 32px; display: flex; align-items: center; justify-content: space-between; min-height: 56px; gap: 12px; }
+        .header-title { font-size: 15px; font-weight: 600; letter-spacing: 0.04em; color: var(--accent); display: flex; align-items: center; gap: 10px; }
+        .header-title svg { opacity: 0.85; flex-shrink: 0; }
+        .header-actions { display: flex; gap: 10px; align-items: center; }
+        .btn-save { background: var(--accent); color: #0f0f0f; border: none; padding: 8px 22px; border-radius: 4px; font-size: 13px; font-weight: 700; cursor: pointer; letter-spacing: 0.03em; transition: background 0.15s; }
+        .btn-save:hover { background: var(--accent-hover); }
+        .btn-save:disabled { opacity: 0.5; cursor: default; }
+        .btn-reset { background: none; color: var(--muted); border: 1px solid var(--border); padding: 8px 16px; border-radius: 4px; font-size: 13px; cursor: pointer; letter-spacing: 0.03em; transition: color 0.15s, border-color 0.15s; }
+        .btn-reset:hover { color: var(--danger); border-color: var(--danger); }
+        nav { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 32px; display: flex; overflow-x: auto; }
+        .tab-btn { background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); padding: 12px 18px; font-size: 13px; cursor: pointer; white-space: nowrap; transition: color 0.15s, border-color 0.15s; letter-spacing: 0.02em; }
+        .tab-btn:hover { color: var(--text); }
+        .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+        main { flex: 1; padding: 28px 32px; }
+        .tab-content { display: none; max-width: 780px; }
+        .tab-content.active { display: block; }
+        .section-label { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+        .field-group { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin-bottom: 24px; }
+        .field-row { display: flex; align-items: center; justify-content: space-between; padding: 13px 16px; border-bottom: 1px solid var(--border); gap: 16px; }
+        .field-row:last-child { border-bottom: none; }
+        .field-row:hover { background: var(--surface2); }
+        .field-row.tall { flex-direction: column; align-items: stretch; gap: 10px; }
+        .field-label { font-size: 13px; font-weight: 500; }
+        .field-label code { color: var(--accent); font-family: monospace; font-size: 11px; margin-left: 6px; opacity: 0.7; overflow-wrap: anywhere; }
+        .field-hint { font-size: 11px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
+        .field-control { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+        .field-unit { font-size: 12px; color: var(--muted); width: 30px; }
+        input[type=number], select, textarea {
+            background: var(--bg); border: 1px solid var(--border); color: var(--text);
+            padding: 6px 10px; border-radius: 4px; font-size: 13px; outline: none; transition: border-color 0.15s;
+        }
+        input[type=number] { width: 100px; }
+        select { min-width: 138px; }
+        textarea { width: 100%; font-size: 12px; font-family: monospace; resize: vertical; min-height: 110px; line-height: 1.5; }
+        input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+        .invalid, .invalid:focus { border-color: var(--danger); }
+        .toggle { position: relative; display: inline-block; width: 40px; height: 22px; }
+        .toggle input { opacity: 0; width: 0; height: 0; }
+        .toggle-track { position: absolute; inset: 0; background: #333; border-radius: 22px; cursor: pointer; transition: background 0.2s; }
+        .toggle-track::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #888; border-radius: 50%; transition: transform 0.2s, background 0.2s; }
+        .toggle input:checked + .toggle-track { background: var(--accent-dim); }
+        .toggle input:checked + .toggle-track::before { transform: translateX(18px); background: var(--accent); }
+        .toggle input:focus-visible + .toggle-track { outline: 1px solid var(--accent); }
+        #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); background: var(--success); color: #fff; padding: 10px 20px; border-radius: 4px; font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+        #toast.err { background: var(--danger); }
+        #toast.show { opacity: 1; }
+        @media (max-width: 640px) {
+            header { padding: 10px 16px; flex-wrap: wrap; }
+            nav { padding: 0 8px; }
+            .tab-btn { padding: 12px 10px; }
+            main { padding: 20px 16px; }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <div class="header-title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="1"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg>
+        <span id="page-title"></span>
+    </div>
+    <div class="header-actions">
+        <button class="btn-reset" id="reset">Reset to Defaults</button>
+        <button class="btn-save" id="save">Save Settings</button>
+    </div>
+</header>
+<nav></nav>
+<main></main>
+<div id="toast" role="status"></div>
+<script type="application/json" id="page-data">PAGE_DATA</script>
+<script>
+(() => {
+    'use strict';
+
+    const data = JSON.parse(document.getElementById('page-data').textContent);
+    const { settings } = data;
+    const fields = {};      // By key: get, set and the element
+    const tabs = {};        // By name: button and content
+    const PROBLEMS = {
+        401: 'Not logged in as admin. Log in on the main page, then reload this page.',
+        404: 'The settings page is turned off in TEFModule.json.'
+    };
+
+    function add(parent, tag, className = '', text = '') {
+        const element = document.createElement(tag);
+        if (className) element.className = className;
+        if (text) element.textContent = text;
+        parent.appendChild(element);
+        return element;
+    }
+
+    function showTab(name) {
+        for (const [key, { button, content }] of Object.entries(tabs)) {
+            button.classList.toggle('active', key === name);
+            content.classList.toggle('active', key === name);
+        }
+    }
+
+    const CONTROLS = {
+        boolean(control) {
+            const label = add(control, 'label', 'toggle'), element = add(label, 'input');
+            element.type = 'checkbox';
+            add(label, 'span', 'toggle-track');
+            return { element, get: () => element.checked, set: (value) => { element.checked = value; } };
+        },
+        number(control, { min, max, step, unit }) {
+            const element = add(control, 'input');
+            Object.assign(element, { type: 'number', min, max, step });
+            add(control, 'span', 'field-unit', unit);
+            return { element, get: () => element.valueAsNumber, set: (value) => { element.value = value; } };
+        },
+        select(control, { options }) {
+            const element = add(control, 'select');
+            for (const [value, name] of options) add(element, 'option', '', name).value = value;
+            return { element, get: () => element.value, set: (value) => { element.value = value; } };
+        },
+        list(control, { placeholder }) {
+            const element = add(control, 'textarea');
+            Object.assign(element, { placeholder, spellcheck: false });
+            return {
+                element,
+                get: () => element.value.split('\n').map((line) => line.trim()).filter(Boolean),
+                set: (value) => { element.value = value.join('\n'); }
+            };
+        }
+    };
+
+    let group = null;
+    for (const setting of settings) {
+        if (!tabs[setting.tab]) {
+            const button = add(document.querySelector('nav'), 'button', 'tab-btn', setting.tab);
+            button.addEventListener('click', () => showTab(setting.tab));
+            tabs[setting.tab] = { button, content: add(document.querySelector('main'), 'div', 'tab-content') };
+        }
+        if (setting.section) {
+            const { content } = tabs[setting.tab];
+            add(content, 'div', 'section-label', setting.section);
+            group = add(content, 'div', 'field-group');
+        }
+        const row = add(group, 'div', setting.type === 'list' ? 'field-row tall' : 'field-row');
+        const text = add(row, 'div'), label = add(text, 'div', 'field-label', setting.label);
+        add(label, 'code', '', setting.key);
+        add(text, 'div', 'field-hint', setting.hint);
+        const field = fields[setting.key] = CONTROLS[setting.type](add(row, 'div', 'field-control'), setting);
+        field.element.id = setting.key;
+        field.element.setAttribute('aria-label', setting.label);
+    }
+
+    function fill(config) {
+        for (const { key } of settings) {
+            fields[key].set(config[key]);
+            fields[key].element.classList.remove('invalid');
+        }
+    }
+
+    function getChanged() {
+        const values = settings.map(({ key }) => [key, fields[key].get()]);
+        return Object.fromEntries(values.filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(data.config[key])));
+    }
+
+    let toastTimer;
+    function showToast(message, isError = false) {
+        const toast = document.getElementById('toast');
+        toast.textContent = message;
+        toast.className = isError ? 'err show' : 'show';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), isError ? 6000 : 2800);
+    }
+
+    function markInvalid(key) {
+        showTab(settings.find((setting) => setting.key === key).tab);
+        fields[key].element.classList.add('invalid');
+        fields[key].element.focus();
+    }
+
+    document.addEventListener('input', ({ target }) => target.classList.remove('invalid'));
+
+    document.getElementById('reset').addEventListener('click', () => {
+        const kept = settings.filter(({ isKept }) => isKept);
+        if (!confirm(`Reset all settings to their default values? ${kept.map(({ label }) => label).join(', ')} is kept.`)) return;
+        fill({ ...data.defaults, ...Object.fromEntries(kept.map(({ key }) => [key, data.config[key]])) });
+        showToast('Defaults restored. Click Save Settings to apply.');
+    });
+
+    const saveButton = document.getElementById('save');
+    saveButton.addEventListener('click', async () => {
+        const changed = getChanged();
+        if (!Object.keys(changed).length) {
+            showToast('No changes to save.');
+            return;
+        }
+        saveButton.disabled = true;
+        try {
+            const response = await fetch('api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-TEF-Module-Token': data.token },
+                body: JSON.stringify(changed)
+            });
+            const result = await response.json().catch(() => ({}));
+            if (response.ok && result.success) {
+                Object.assign(data.config, changed);
+                showToast('Settings saved.');
+            } else {
+                if (result.key) markInvalid(result.key);
+                showToast(result.error || PROBLEMS[response.status] || `Saving failed (${response.status}).`, true);
+            }
+        } catch {
+            showToast('No connection, settings not saved.', true);
+        }
+        saveButton.disabled = false;
+    });
+
+    document.getElementById('page-title').textContent = document.title = `TEF Module v${data.version} - Settings`;
+    fill(data.config);
+    showTab(settings[0].tab);
+})();
+</script>
+</body>
+</html>

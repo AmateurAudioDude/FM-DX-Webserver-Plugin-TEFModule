@@ -2,7 +2,8 @@
     FT8 decoder: a list of the stations that are heard, for every visitor. It works by itself while
     the tuner is in USB, from the sound that the Webserver gets. FT8 is sent in rounds of 15 seconds,
     so the clock of the server has to be right within about 2 seconds. The page part is in
-    ft8_page.js, which the page loads when it finds ft8 in the data of the Webserver.
+    ft8_page.js, which the page loads when it finds ft8 in the data of the Webserver. Everything
+    that is heard is also saved for some days, see ft8_log.js.
 */
 
 'use strict';
@@ -12,6 +13,9 @@ const { Worker } = require('worker_threads');
 
 const { dataToSend } = require('../../server/datahandler');
 const { isFm } = require('./band');
+const createLog = require('./ft8_log');
+
+const { getDay } = createLog;
 
 const MESSAGE = 'tef-ft8';
 const PAGE_FILE = 'ft8_page.js';
@@ -27,8 +31,12 @@ const MOST_LINES = 500;
 const MOST_ERRORS = 3;
 const MOST_BUSY = 60000;            // ms
 const MOST_BUFFERED = 256 * 1024;   // Bytes, a connection that is behind misses a round
+const DAY = 86400000;               // ms
+const DEFAULT_LOG_DAYS = 14;
+const MOST_LOG_DAYS = 3650;
 
-module.exports = (tuner, pluginsWss) => {
+module.exports = (tuner, pluginsWss, logFolder) => {
+    const log = createLog(tuner, logFolder);
     const viewers = new Set();
     let enabled = false;
     let hasRoute = false;
@@ -49,6 +57,8 @@ module.exports = (tuner, pluginsWss) => {
     let rounds = [];                // With their lines, the newest one last
     let last = null;                // The newest one, also without lines
     let status = 'mode';
+    let logDays = 0;                // 0 removes nothing
+    let oldestDay = '';
 
     const getKhz = () => khz || Math.round(Number(dataToSend.freq) * 1000);
     const getState = () => ({ status, khz: getKhz(), last });
@@ -129,12 +139,29 @@ module.exports = (tuner, pluginsWss) => {
         }, [data.buffer]);
     }
 
+    function setRounds(list) {
+        let count = list.reduce((sum, { lines }) => sum + lines.length, 0);
+        while (list.length > 1 && count > MOST_LINES) count -= list.shift().lines.length;
+        rounds = list;
+    }
+
+    // Once a day, and when the setting changes
+    function removeOld() {
+        if (!enabled || !logDays) return;
+        const oldest = getDay(Date.now() - logDays * DAY);
+        if (oldest === oldestDay) return;
+        oldestDay = oldest;
+        log.removeBefore(oldest);
+        rounds = rounds.filter(({ start }) => getDay(start) >= oldest);
+    }
+
     function handleResult({ start, khz: tuned, found, isSilent }) {
         busySince = 0;
         errors = 0;
         if (found.length) {
-            rounds.push({ start, khz: tuned, lines: found });
-            while (rounds.length > 1 && rounds.reduce((sum, { lines }) => sum + lines.length, 0) > MOST_LINES) rounds.shift();
+            const round = { start, khz: tuned, lines: found };
+            log.add(round);
+            setRounds([...rounds, round]);
         }
         if (active) {
             status = isSilent ? 'silent' : 'on';
@@ -180,6 +207,7 @@ module.exports = (tuner, pluginsWss) => {
             setStatus(active ? 'on' : 'mode');
         }
         findStream();
+        removeOld();
     }
 
     function isRequest(message) {
@@ -221,7 +249,16 @@ module.exports = (tuner, pluginsWss) => {
     return {
         title: 'FT8 decoder',
         defaultValue: false,
+        defaultLogDays: DEFAULT_LOG_DAYS,
         getState: (value) => value === true,
+
+        // ft8LogDays
+        setLogDays(value = DEFAULT_LOG_DAYS) {
+            const days = Number(value);
+            const usable = days >= 1 && days <= MOST_LOG_DAYS;
+            if (!usable) tuner.logWarn(`ft8LogDays has to be a number from 1 to ${MOST_LOG_DAYS}, no old FT8 logs are removed`);
+            logDays = usable ? days : 0;
+        },
 
         setEnabled(state) {
             enabled = false;
@@ -237,6 +274,7 @@ module.exports = (tuner, pluginsWss) => {
                 tuner.logWarn('This Webserver is too old for the FT8 decoder');
             } else {
                 enabled = true;
+                setRounds(log.read(MOST_LINES));
                 addRoute();
                 dataToSend.ft8 = true;
             }

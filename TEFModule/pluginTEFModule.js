@@ -320,6 +320,25 @@
     }, true);
 })();
 
+// The frequencies of tuningExceptions, after the tuning limits in the description
+(() => {
+    'use strict';
+
+    const limits = document.querySelector('.tuner-desc > .text-small > .color-4');
+    if (!limits) return;
+
+    // Separate, because other plugins read the limits from that text
+    const exceptions = document.createElement('span');
+    exceptions.className = 'color-4';
+    limits.after(exceptions);
+
+    setInterval(() => {
+        const list = window.parsedData?.tuningExceptions;
+        const text = list ? `, ${list}` : '';
+        if (exceptions.textContent !== text) exceptions.textContent = text;
+    }, 1000);
+})();
+
 // Peak deviation of FM and the modulation of AM, in the panel at the top
 (() => {
     'use strict';

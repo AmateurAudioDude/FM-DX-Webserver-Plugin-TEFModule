@@ -1,5 +1,6 @@
 /*
-    What the MPX spectrum, the levels and the oscilloscope have in common.
+    What the MPX spectrum, the levels and the oscilloscope have in common, for the Webserver
+    and for the browser.
     MPX patch, scale and response by PE5PVB (TEF6686_ESP32 v3.0.0), GPL-3.0.
 */
 
@@ -65,12 +66,13 @@ const getToneScale = (rate, hz) => getScale(rate) / (Math.cos(Math.PI / 2 * hz /
 // Burg's method over the pieces, with more weight in the middle of each. The model carries the
 // correlation of the samples on to the wanted length
 function getCorrelation(pieces, order, length) {
+    const size = pieces[0].length;
     const forward = pieces.map((samples) => Float64Array.from(samples));
     const backward = pieces.map((samples) => Float64Array.from(samples));
     const correlation = new Float64Array(length);
     const a = new Float64Array(order + 1);
     const previous = new Float64Array(order + 1);
-    let error = forward.reduce((sum, samples) => samples.reduce((s, v) => s + v * v, sum), 0) / (forward.length * SAMPLES);
+    let error = forward.reduce((sum, samples) => samples.reduce((s, v) => s + v * v, sum), 0) / (forward.length * size);
     if (!(error > 0)) return null;
     correlation[0] = error;
     a[0] = 1;
@@ -79,8 +81,8 @@ function getCorrelation(pieces, order, length) {
         let product = 0, energy = 1e-9;
         for (let s = 0; s < forward.length; s++) {
             const f = forward[s], b = backward[s];
-            for (let i = m; i < SAMPLES; i++) {
-                const weight = (i - m + 1) * (SAMPLES - i), u = f[i], v = b[i - 1];
+            for (let i = m; i < size; i++) {
+                const weight = (i - m + 1) * (size - i), u = f[i], v = b[i - 1];
                 product += weight * u * v;
                 energy += weight * (u * u + v * v);
             }
@@ -96,7 +98,7 @@ function getCorrelation(pieces, order, length) {
         error *= 1 - k * k;
         for (let s = 0; s < forward.length; s++) {
             const f = forward[s], b = backward[s];
-            for (let i = SAMPLES - 1; i >= m; i--) {
+            for (let i = size - 1; i >= m; i--) {
                 const u = f[i], v = b[i - 1];
                 f[i] = u + k * v;
                 b[i] = v + k * u;
@@ -112,4 +114,5 @@ function getCorrelation(pieces, order, length) {
     return correlation;
 }
 
-module.exports = { SAMPLES, FULL_KHZ, fft, getScale, getToneScale, getCorrelation };
+const mpxMath = { SAMPLES, FULL_KHZ, fft, getScale, getToneScale, getCorrelation };
+if (typeof module === 'object') module.exports = mpxMath;

@@ -46,9 +46,9 @@
         .ft8-top span:first-child { font-weight: 600; color: var(--color-4); }
         .ft8-top span:last-child { overflow: hidden; text-overflow: ellipsis; }
         .ft8-rounds { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; font-variant-numeric: tabular-nums; }
-        .ft8-tuned { opacity: 0.7; padding-top: 2px; }
         .ft8-round { display: flex; gap: 12px; padding: 1px 0; }
-        .ft8-round > span { flex: none; opacity: 0.7; }
+        .ft8-when { flex: none; display: flex; gap: 10px; opacity: 0.7; }
+        .ft8-when span:last-child { width: 48px; text-align: right; }
         .ft8-lines { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); column-gap: 12px; }
         .ft8-lines > div { display: flex; gap: 8px; white-space: nowrap; overflow: hidden; }
         .ft8-lines span:first-child { flex: 0 0 42px; text-align: right; opacity: 0.7; }
@@ -66,6 +66,8 @@
             #ft8-phone > i { opacity: 0.6; }
             #ft8-phone.active > i { opacity: 1; }
             .canvas-container.ft8-on-phone { display: block; height: 220px; margin-top: 10px; }
+            .ft8-round { flex-direction: column; gap: 0; }
+            .ft8-when span:last-child { width: auto; }
         }
     `;
     document.head.appendChild(style);
@@ -85,11 +87,11 @@
     let fadeTimer = null;
     let socket = null;
     let connectAt = 0;
-    let lastKhz = 0;                // Of the newest round in the list
 
     const spectrumGraphButton = () => document.querySelector('#spectrum-graph-button.active');
     const mpxButton = () => document.querySelector('#mpx-graph-button.active');
     const getTime = (ms) => new Date(ms).toISOString().slice(11, 19);
+    const getDate = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' });
     const getMhz = (khz) => `${(khz / 1000).toFixed(3)} MHz`;
 
     function connect() {
@@ -106,7 +108,10 @@
         const current = socket = new WebSocket(url);
         current.onopen = () => current.send(JSON.stringify({ type: MESSAGE }));
         current.onmessage = ({ data }) => {
-            if (current === socket && data.startsWith(`{"type":"${MESSAGE}"`)) receive(JSON.parse(data).value);
+            if (current !== socket || !data.startsWith(`{"type":"${MESSAGE}"`)) return;
+            const { value } = JSON.parse(data);
+            if (value) receive(value);
+            else current.close();       // Only the request itself came back, the server is still starting
         };
         current.onclose = () => {
             if (current !== socket) return;
@@ -122,21 +127,18 @@
         return `${getTime(last.start)} UTC: ${count}`;
     }
 
-    const createText = (text, className = '') => {
-        const element = document.createElement(className === 'div' ? 'div' : 'span');
+    const createText = (text) => {
+        const element = document.createElement('span');
         element.textContent = text;
         return element;
     };
 
     function addRound({ start, khz, lines }) {
-        if (khz !== lastKhz) {
-            const tuned = createText(getMhz(khz), 'div');
-            tuned.className = 'ft8-tuned';
-            place.appendChild(tuned);
-            lastKhz = khz;
-        }
-        const round = document.createElement('div'), all = document.createElement('div');
+        const round = document.createElement('div'), when = document.createElement('div'), all = document.createElement('div');
         round.className = 'ft8-round';
+        when.className = 'ft8-when';
+        when.append(createText(getDate(start)), createText(getTime(start)), createText((khz / 1000).toFixed(3)));
+        when.title = `${new Date(start).toISOString().slice(0, 10)} UTC, ${getMhz(khz)}`;
         all.className = 'ft8-lines';
         for (const { text, hz, seconds, db } of lines) {
             const line = document.createElement('div');
@@ -145,7 +147,7 @@
             line.append(createText(`${db} dB`), createText(text), createText(`${hz} Hz`));
             all.appendChild(line);
         }
-        round.append(createText(getTime(start)), all);
+        round.append(when, all);
         place.appendChild(round);
         while (place.children.length > MOST_ROUNDS) place.firstChild.remove();
     }
@@ -154,10 +156,7 @@
         const isAtEnd = place.scrollTop + place.clientHeight >= place.scrollHeight - NEAR_END;
         tunedText.textContent = `FT8 ${value.khz ? getMhz(value.khz) : ''}`;
         statusText.textContent = getStatus(value);
-        if (value.isAll) {
-            place.replaceChildren();
-            lastKhz = 0;
-        }
+        if (value.isAll) place.replaceChildren();
         value.rounds?.forEach(addRound);
         if (isAtEnd || value.isAll) place.scrollTop = place.scrollHeight;
     }

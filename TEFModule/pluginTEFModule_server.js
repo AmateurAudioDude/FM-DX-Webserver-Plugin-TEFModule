@@ -2,7 +2,8 @@
     TEF Module v0.1.0 by AAD
     ------------------------
     Extras of a TEF668X module with AAD3 firmware. Every feature has its own
-    file here and can be turned off in plugins_configs/TEFModule.json.
+    file here and can be turned off in plugins_configs/TEFModule.json or on
+    the page /tef-module-plugin/settings, see settings.js.
 */
 
 'use strict';
@@ -51,14 +52,14 @@ const features = {
     fmNarrowBandwidths: require('./narrow')(tuner),
     noiseQuieting: require('./quiet')(tuner),
     mpxSpectrum: require('./mpx')(tuner, pluginsApi.getPluginsWss?.(), crystal.getPpm),
-    ft8Decoder: require('./ft8')(tuner, pluginsApi.getPluginsWss?.())
+    ft8Decoder: require('./ft8')(tuner, pluginsApi.getPluginsWss?.(), path.join(configFolderPath, 'TEFModule'))
 };
 const exact = require('./exact')(tuner, pluginsApi.getWss?.());
 const featureList = [...Object.values(features), crystal, exact];
 
 require('./guard')(tuner, pluginsApi.getWss?.());
 const tuning = require('./tuning')(tuner, pluginsApi.getWss?.(), pluginsApi.getPluginsWss?.());
-pluginsApi.isTuningException = tuning.isException;   // In kHz, for Region Restrict
+pluginsApi.isTuningException = tuning.isTunedException;     // In kHz, for Region Restrict
 require('./output')(pluginsApi, (text) => tuning.filter(exact.filter(text)));
 
 const originalHandleData = dataHandler.handleData;
@@ -80,13 +81,45 @@ dataHandler.handleData = function (wss, receivedData, rdsWss) {
 
 setInterval(() => featureList.forEach((feature) => feature.check && feature.check()), CHECK_INTERVAL);
 
+const names = Object.keys(features);
+const defaults = {
+    ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])),
+    ft8LogDays: features.ft8Decoder.defaultLogDays,
+    fmOnlyFromMhz: features.ssb.defaultEnd,
+    crystalPpm: 0,
+    mpxOffsetKhz: features.mpxSpectrum.defaultOffset,
+    loudnessOffsetDb: features.mpxSpectrum.defaultLoudnessOffset,
+    tuningExceptions: [],
+    tuningExceptionsScan: true,
+    tuningExceptionsScanner: true,
+    adminPageEnabled: true
+};
+
+const switches = Object.keys(defaults).filter((name) => typeof defaults[name] === 'boolean');
+
+// "true" and "false" with quotes are the same as without
+function readConfig() {
+    const config = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
+    for (const name of switches) {
+        const text = String(config[name]).trim().toLowerCase();
+        if (text === 'true' || text === 'false') config[name] = text === 'true';
+    }
+    return config;
+}
+
+let version = '';
+try {
+    ({ version } = require('../TEFModule.js').pluginConfig);
+} catch {}
+require('./settings')(tuner, configFilePath, readConfig, defaults, version);
+
 let active = null;
 
 function loadConfig() {
     let config = {};
     let readable = true;
     try {
-        config = JSON.parse(fs.readFileSync(configFilePath, 'utf8'));
+        config = readConfig();
     } catch (error) {
         if (error.code !== 'ENOENT') {
             readable = false;
@@ -95,15 +128,14 @@ function loadConfig() {
         }
     }
 
-    const names = Object.keys(features);
-    const defaults = {
-        ...Object.fromEntries(names.map((name) => [name, features[name].defaultValue ?? true])),
-        fmOnlyFromMhz: features.ssb.defaultEnd, crystalPpm: 0, mpxOffsetKhz: features.mpxSpectrum.defaultOffset, tuningExceptions: [], tuningExceptionsScan: true, tuningExceptionsScanner: true
-    };
     if (readable && Object.keys(defaults).some((name) => config[name] === undefined)) {
         const complete = { ...defaults, ...config };
         fs.mkdirSync(configFolderPath, { recursive: true });
         fs.writeFileSync(configFilePath, JSON.stringify(complete, null, 2));
+    }
+
+    for (const name of switches.filter((name) => config[name] !== undefined && typeof config[name] !== 'boolean')) {
+        tuner.logWarn(`${name} has to be true or false, not ${JSON.stringify(config[name])}`);
     }
 
     const states = {};
@@ -115,9 +147,11 @@ function loadConfig() {
         feature.setEnabled(state);
     }
     active = states;
+    features.ft8Decoder.setLogDays(config.ft8LogDays);
     features.ssb.setEnd(config.fmOnlyFromMhz);
     crystal.setPpm(config.crystalPpm ?? 0);
     features.mpxSpectrum.setOffset(config.mpxOffsetKhz);
+    features.mpxSpectrum.setLoudnessOffset(config.loudnessOffsetDb);
     tuning.setExceptions(config.tuningExceptions);
     tuning.setAllowed('scan', config.tuningExceptionsScan);
     tuning.setAllowed('scanner', config.tuningExceptionsScanner);
