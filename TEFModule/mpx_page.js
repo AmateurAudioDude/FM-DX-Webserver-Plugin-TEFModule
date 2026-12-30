@@ -49,8 +49,11 @@
     const SOUND_FALL = 12;          // dB a second
     const SILENCE = -60;            // dB
     const FULL_KHZ = 75;            // 100 %
-    const LIMITS = { peak: FULL_KHZ, high: FULL_KHZ, low: FULL_KHZ, left: 0, right: 0 };
-    const LIMIT_TIME = 500;         // ms, a bar stays red
+    const KHZ_LIMITS = { yellow: 75.05, red: 77.55 };   // Shown as 75.1 and 77.6
+    const SOUND_LIMITS = { yellow: 0, red: 0 };         // Only red
+    const LIMITS = { peak: KHZ_LIMITS, high: KHZ_LIMITS, low: KHZ_LIMITS, left: SOUND_LIMITS, right: SOUND_LIMITS };
+    const LIMIT_TIME = 500;         // ms, a bar stays yellow or red
+    const YELLOW = '#d6d63c';
     const RED = '#f44336';
     const CORNER_ROW = 19;
 
@@ -302,7 +305,8 @@
         meter.target = isSound(key) ? Math.max(value, meter.target) : value;
         meter.highest = Math.max(meter.highest, value);
         if (value >= meter.held) Object.assign(meter, { held: value, heldAt: now });
-        if (value > LIMITS[key]) meter.redUntil = now + LIMIT_TIME;
+        if (value > LIMITS[key]?.yellow) meter.yellowUntil = now + LIMIT_TIME;
+        if (value > LIMITS[key]?.red) meter.redUntil = now + LIMIT_TIME;
     }
 
     const getBytes = (text) => Float32Array.from(atob(text), (char) => char.charCodeAt(0) << 24 >> 24);
@@ -455,7 +459,7 @@
 
     function drawBar(bar, x, bottom, color, now) {
         const { key, name, pair = 0, lowest = 0, highest, digits, unit = '' } = bar;
-        const meter = meters[key], limit = LIMITS[key], doubtful = isDoubtful(key);
+        const meter = meters[key], limits = LIMITS[key], doubtful = isDoubtful(key);
         const inPercent = options.percent && Boolean(bar.percents);
         const ticks = bar.ticks && inPercent ? bar.percents : bar.ticks;
         const getY = (value) => bottom - Math.min(1, Math.max(0, (value - lowest) / (highest - lowest))) * (bottom - BAR_TOP);
@@ -465,6 +469,11 @@
             ctx.fillStyle = style;
             ctx.fillRect(x - BAR_WIDTH / 2, y, BAR_WIDTH, size);
         };
+        const getColor = (normal, value, { redUntil, yellowUntil } = {}) => {
+            if (doubtful || !limits) return color(normal);
+            if (value > limits.red || now < redUntil) return RED;
+            return value > limits.yellow || now < yellowUntil ? YELLOW : color(normal);
+        };
 
         ctx.save();
         ctx.beginPath();
@@ -473,9 +482,9 @@
         ctx.clip();
         fill(highest, color('--color-2-transparent'));
         if (meter) {
-            fill(meter.value, !doubtful && (meter.value > limit || now < meter.redUntil) ? RED : color('--color-4'));
+            fill(meter.value, getColor('--color-4', meter.value, meter));
             if (bar.hold && meter.held > lowest) {
-                ctx.fillStyle = !doubtful && meter.held > limit ? RED : color('--color-5');
+                ctx.fillStyle = getColor('--color-5', meter.held);
                 ctx.fillRect(x - BAR_WIDTH / 2, getY(meter.held) - 1, BAR_WIDTH, 2);
             }
         }
