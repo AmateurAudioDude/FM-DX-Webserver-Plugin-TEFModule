@@ -53,14 +53,23 @@
     const SOUND_LIMITS = { yellow: 0, red: 0 };         // Only red
     const LIMITS = { peak: KHZ_LIMITS, high: KHZ_LIMITS, low: KHZ_LIMITS, left: SOUND_LIMITS, right: SOUND_LIMITS };
     const LIMIT_TIME = 500;         // ms, a bar stays yellow or red
+    const CHANNEL_LIMITS = { aci: { yellow: 40, red: 60 }, cci: { yellow: 20, red: 40 } };  // %
+    const CHANNEL_SIGNAL = 30;      // dBf, ACI and CCI are mostly noise below this and grey
+    const CHANNEL_STAY = { signal: 2, share: 5 };   // dB and %, a color goes away this much lower than it comes
+    const TUNE_TIME = 1500;         // ms, also grey after tuning
+    const GREY = '#606060';         // Bars that are doubtful
     const YELLOW = '#d6d63c';
     const RED = '#f44336';
     const CORNER_ROW = 19;
 
     // Beyond these the levels can be more than about 2 kHz wrong
     const LEAST_SIGNAL = 40;        // dBf
-    const MOST_NOISE = 4;           // kHz, see getNoise() in mpx_levels.js
+    const MOST_NOISE = 2.8;         // kHz, see getNoise() in mpx_levels.js
     const LEAST_BANDWIDTH = 200;    // kHz
+    // The narrow pilot stays right longer
+    const PILOT_SIGNAL = 30;        // dBf
+    const PILOT_NOISE = 3.6;        // kHz
+    const RDS_NOISE = 2.4;          // kHz, RDS is the first to read too high, by about 0.4 here
     const DOUBT_TIME = 2000;        // ms, a warning stays
     const DOUBT_ALPHA = 0.5;
     const AMBER = '#ffb300';
@@ -247,6 +256,9 @@
     let numbersAt = 0;
     const doubtUntil = {};
     let doubts = [];                // Why the levels may be wrong
+    let ownDoubts = [];             // Pilot and RDS have their own limits
+    let tunedTo = null, tunedAt = 0;
+    let isChannelClear = false;     // ACI and CCI can be judged
 
     const spectrumGraphButton = () => document.querySelector('#spectrum-graph-button.active');
 
@@ -394,6 +406,23 @@
         setMeter('cci', cci);
     }
 
+    function colorChannel(now) {
+        const { freq, sig } = window.parsedData ?? {};
+        if (freq !== tunedTo) {
+            tunedTo = freq;
+            tunedAt = now;
+        }
+        isChannelClear = now - tunedAt >= TUNE_TIME && Number(sig) >= CHANNEL_SIGNAL - (isChannelClear ? CHANNEL_STAY.signal : 0);
+        for (const [key, { yellow, red }] of Object.entries(CHANNEL_LIMITS)) {
+            const meter = meters[key];
+            if (!meter) continue;
+            const { value, color } = meter;
+            const isOver = (limit, stays) => Math.round(value) >= limit - (stays ? CHANNEL_STAY.share : 0);
+            if (!isChannelClear) meter.color = null;
+            else meter.color = isOver(red, color === RED) ? RED : isOver(yellow, color === RED || color === YELLOW) ? YELLOW : null;
+        }
+    }
+
     // The chip says 56 kHz with the filters below that
     function getBandwidth() {
         const chosen = Number(window.parsedData?.bw) / 1000;
@@ -401,17 +430,21 @@
     }
 
     function findDoubts(now) {
-        const found = {
-            Signal: Number(window.parsedData?.sig) < LEAST_SIGNAL,
-            Noise: noise > MOST_NOISE,
-            BW: getBandwidth() < LEAST_BANDWIDTH
+        const signal = Number(window.parsedData?.sig), isNarrow = getBandwidth() < LEAST_BANDWIDTH;
+        const reasons = { Signal: signal < LEAST_SIGNAL, Noise: noise > MOST_NOISE, BW: isNarrow };
+        const own = {
+            pilot: signal < PILOT_SIGNAL || noise > PILOT_NOISE || isNarrow,
+            rds: signal < LEAST_SIGNAL || noise > RDS_NOISE || isNarrow
         };
-        for (const [name, isTrue] of Object.entries(found)) if (isTrue) doubtUntil[name] = now + DOUBT_TIME;
-        doubts = status || noise === null ? [] : Object.keys(found).filter((name) => now < doubtUntil[name]);
+        for (const [name, isTrue] of Object.entries({ ...reasons, ...own })) if (isTrue) doubtUntil[name] = now + DOUBT_TIME;
+        const isMeasured = !status && noise !== null;
+        [doubts, ownDoubts] = [reasons, own].map((list) => Object.keys(list).filter((name) => isMeasured && now < doubtUntil[name]));
     }
 
-    // Noise hardly changes the narrow pilot
-    const isDoubtful = (key) => (key === 'pilot' ? doubts.includes('BW') : key !== 'aci' && key !== 'cci' && doubts.length > 0);
+    function isDoubtful(key) {
+        if (key in CHANNEL_LIMITS) return !isChannelClear;
+        return key === 'pilot' || key === 'rds' ? ownDoubts.includes(key) : doubts.length > 0;
+    }
 
     const follow = (value, goal, passed, rise, fall) => value + (goal - value) * (1 - Math.exp(-passed / (goal > value ? rise : fall)));
 
@@ -423,6 +456,7 @@
             meter.value = follow(meter.value, meter.target, passed, BAR_RISE, isSound(key) ? BAR_RISE : BAR_FALL);
             if (now - meter.heldAt > PEAK_HOLD || !meter.on) meter.held = meter.on ? meter.target : -Infinity;
         }
+        colorChannel(now);
         if (now - numbersAt < NUMBER_TIME) return;
         numbersAt = now;
         numbers = { power, shortTerm, integrated, bandwidth: getBandwidth() };
@@ -470,7 +504,8 @@
             ctx.fillRect(x - BAR_WIDTH / 2, y, BAR_WIDTH, size);
         };
         const getColor = (normal, value, { redUntil, yellowUntil } = {}) => {
-            if (doubtful || !limits) return color(normal);
+            if (doubtful) return GREY;
+            if (!limits) return color(normal);
             if (value > limits.red || now < redUntil) return RED;
             return value > limits.yellow || now < yellowUntil ? YELLOW : color(normal);
         };
@@ -482,7 +517,7 @@
         ctx.clip();
         fill(highest, color('--color-2-transparent'));
         if (meter) {
-            fill(meter.value, getColor('--color-4', meter.value, meter));
+            fill(meter.value, meter.color ?? getColor('--color-4', meter.value, meter));
             if (bar.hold && meter.held > lowest) {
                 ctx.fillStyle = getColor('--color-5', meter.held);
                 ctx.fillRect(x - BAR_WIDTH / 2, getY(meter.held) - 1, BAR_WIDTH, 2);
@@ -740,11 +775,13 @@
         if (!phoneRow?.offsetParent) return;
         phoneRow.classList.toggle('mpx-phone-doubt', doubts.length > 0);
         PHONE_BARS.forEach(([key, , highest, digits], i) => {
-            const part = phoneRow.children[i], number = getNumber(key, digits);
+            const part = phoneRow.children[i], number = getNumber(key, digits), doubtful = isDoubtful(key);
+            const bar = part.querySelector('.mpx-phone-bar div').style;
             part.querySelector('span').textContent = number;
-            part.querySelector('.mpx-phone-value').style.opacity = isDoubtful(key) ? DOUBT_ALPHA : '';
+            part.querySelector('.mpx-phone-value').style.opacity = doubtful ? DOUBT_ALPHA : '';
             part.querySelector('span + span').textContent = number === '--' ? '' : 'kHz';
-            part.querySelector('.mpx-phone-bar div').style.width = `${Math.min(1, (numbers[key] || 0) / highest) * 100}%`;
+            bar.width = `${Math.min(1, (numbers[key] || 0) / highest) * 100}%`;
+            bar.backgroundColor = doubtful ? GREY : '';
         });
     }
 
