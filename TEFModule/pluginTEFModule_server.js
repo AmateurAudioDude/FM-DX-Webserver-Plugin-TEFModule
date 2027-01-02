@@ -4,6 +4,7 @@
     Extras of a TEF668X module with AAD3 firmware. Every feature has its own
     file here and can be turned off in plugins_configs/TEFModule.json or on
     the page /tef-module-plugin/settings, see settings.js.
+    GPL-3.0, see LICENSE, and NOTICE for the work of others in it.
 */
 
 'use strict';

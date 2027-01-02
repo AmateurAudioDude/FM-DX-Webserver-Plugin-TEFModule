@@ -1,6 +1,8 @@
 /*
     The 77 bits of an FT8 message as text. A long callsign is only sent as a short number to
     save space, so the callsigns heard before are kept to find it back.
+    Details of the format are from ft8_lib (github.com/kgoba/ft8_lib) and ft8-explained
+    (github.com/tgilton/ft8-explained), both MIT License, see NOTICE.
 */
 
 'use strict';

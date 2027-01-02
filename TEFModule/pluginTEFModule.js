@@ -3,6 +3,7 @@
     ------------------------
     Every feature with controls on the page has its own part here. The settings are on
     the server, a feature that is off there leaves the page as it is.
+    GPL-3.0, see LICENSE, and NOTICE for the work of others in it.
 */
 
 // SSB, CW, narrow FM and synchronous AM: outside the FM band the cEQ and iMS buttons make room for

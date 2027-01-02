@@ -1,7 +1,9 @@
 /*
     Error correction of FT8: 77 bits of text, 14 of a checksum and 83 parity bits. A value for a
     bit is above 0 when it is more likely a 1, and further from 0 the surer that is.
-    The protocol is from K9AN, G4WJS and K1JT, QEX July/August 2020.
+    The protocol is from K9AN, G4WJS and K1JT, QEX July/August 2020. The table of the parity
+    checks is from ft8_lib (github.com/kgoba/ft8_lib), Copyright (c) 2018 Karlis Goba, MIT
+    License, see NOTICE.
 */
 
 'use strict';

@@ -28,11 +28,50 @@
     const DB_STEP = 20;
     const MARKERS = [[19, '19 kHz (Pilot)', '19k'], [38, '38 kHz', '38k'], [57, '57 kHz (RDS)', '57k']];
     const STATUS = { range: 'MPX spectrum is only for FM', none: 'No MPX samples from the tuner' };
+    const WIDE_STATUS = { none: 'No samples from the tuner', old: '600 kHz spectrum needs newer firmware in the tuner' };
     const HOVER_REACH = 4;          // Pixels, for the highest point near the mouse
+
+    // In the order of the clicks. The last two are the 600 or 40 kHz around the station
+    const VIEWS = ['spectrum', 'scope', 'wide', 'waterfall'];
+    const isWide = (view) => view === 'wide' || view === 'waterfall';
+
+    // As in mpx_wide.js
+    const WIDE_SPAN = 300;          // kHz to each side, when the server does not say it
+    const WIDE_LOWEST = -40;        // dBf
+    const WIDE_BYTE_STEPS = 1.5;
+    const WIDE_UNITS = { dbuv: ['dB\u00B5V', -11.25], dbm: ['dBm', -120] };     // As in the settings of the Webserver
+    const WIDE_AVERAGE = 8;         // Snapshots to find the noise
+    const WIDE_MOVE = 300;          // ms, of the scale
+    const WIDE_GAP = 300;           // ms between two snapshots, until it is known
+    const WIDE_GAPS = 12;           // For the mean, as they don't come at even times
+    const WIDE_STOCK = 4;           // The most that wait for their turn
+    const WIDE_SLOWER = 1.1;        // Times the gap while none waits
+    const WIDE_FASTER = 0.85;       // With more than one
+    const WIDE_GROUP = 13;          // Points, to find the noise
+    const WIDE_MARGIN = 6;          // dB, below the noise and above the highest point
+    const WIDE_RANGE = 50;          // dB, the least
+    const WIDE_CALM = { low: 4, high: 12 };     // dB, smaller changes leave the scale as it is
+    const WIDE_STEPS = [[25, 5, 10, 20], [45, 10, 20, 40], [Infinity, 20, 40, 80, 160]];    // dB between its lines, for a scale smaller than the first number
+    const WIDE_LINE_GAP = 11;       // Pixels, the least between two lines of the scale
+    const WIDE_LABEL_GAP = 60;      // Pixels
+    const WIDE_LABELS = [100, 200], FINE_LABELS = [5, 10, 20];  // kHz between the labels
+    const WIDE_HIGHEST = 130;       // dBf
+    const WIDE_LEAST = 20;          // dB, of a scale that was dragged
+    const PASSBAND_ALPHA = 0.14;    // The bandwidth of the tuner behind the line
+    const PASSBAND_MOVE = 120;      // ms
+    const ONE_SIDE = { 1: [0, 1], 2: [-1, 0] };     // USB and LSB
+    const GRIP_REACH = { mouse: 5, touch: 14 };     // Pixels to each side of the line between spectrum and waterfall
+    const DRAG_START = 3;           // Pixels, less than that is a click
+    const DOUBLE_TIME = 400;        // ms
+    const WATERFALL_ROWS = 400;
+    const WATERFALL_AVERAGE = 3;    // Snapshots for a row, the most
+    const WATERFALL_NOISE = 1;      // dB above the noise, from there on it has a color
+    const WATERFALL_FULL = 0.6;     // Share of the scale with the full color of the theme, it gets lighter above it
 
     const SCOPE_KHZ = 100;
     const SCOPE_LINES = [75, 0, -75];
     const SCOPE_STEP = 5;           // ms
+    const SCOPE_LENGTHS = { 3: 3.03, 28: 27.68 };   // ms
     const OLD_WAVES = 8;
     const SCOPE_DECAYS = { fast: [40, 120], medium: [80, 300], slow: [120, 600] };  // ms to fade in and out
     const BAND_HOLD = 1500;         // ms, the area between the highest and lowest values
@@ -50,8 +89,9 @@
     const SILENCE = -60;            // dB
     const FULL_KHZ = 75;            // 100 %
     const KHZ_LIMITS = { yellow: 75.05, red: 77.55 };   // Shown as 75.1 and 77.6
-    const SOUND_LIMITS = { yellow: 0, red: 0 };         // Only red
-    const LIMITS = { peak: KHZ_LIMITS, high: KHZ_LIMITS, low: KHZ_LIMITS, left: SOUND_LIMITS, right: SOUND_LIMITS };
+    const SOUND_LIMITS = { yellow: -0.55, red: 0.05 };  // Shown as -0.5 and 0.1 dB, the pilot needs the rest
+    const SOUNDS = ['left', 'right', 'sum', 'diff'];
+    const LIMITS = { peak: KHZ_LIMITS, high: KHZ_LIMITS, low: KHZ_LIMITS, ...Object.fromEntries(SOUNDS.map((key) => [key, SOUND_LIMITS])) };
     const LIMIT_TIME = 500;         // ms, a bar stays yellow or red
     const CHANNEL_LIMITS = { aci: { yellow: 40, red: 60 }, cci: { yellow: 20, red: 40 } };  // %
     const CHANNEL_SIGNAL = 30;      // dBf, ACI and CCI are mostly noise below this and grey
@@ -61,6 +101,28 @@
     const YELLOW = '#d6d63c';
     const RED = '#f44336';
     const CORNER_ROW = 19;
+    const VECTOR_LEAST = 12;        // kHz, the vectorscope makes sound larger down to this
+    const VECTOR_FADE = 500;        // ms, longer when the snapshots come slowly
+    const VECTOR_KEPT = 16;         // Snapshots
+    const VECTOR_TOP = 75 * Math.SQRT2;     // kHz, both channels at 0 dB
+    const VECTOR_MARKS = [0, -6, -12];      // dB
+    const VECTOR_TIPS = {
+        automatic: ['Scale: Automatic', 'Quiet sound is enlarged, only the shape counts', 'Click for a fixed scale'],
+        fixed: ['Scale: Fixed', 'At the outer edge L or R is at 0 dB (75 kHz)', 'Click for an automatic scale']
+    };
+    const BEAM_STEP = 60;           // ms, of its fading
+    const BEAM_PIECE = 4;           // Points with the same brightness
+    const BEAM_SLOW = 1;            // Pixels a point, slower parts are brighter
+    const BEAM_WIDTHS = [[4, 0.12], [1.5, 0.9]];    // Pixels and strength of its glow and of the line
+    const VECTOR_EDGE = 4;          // Pixels above and below, nothing else is there
+    // Three points between two others, on the curve that goes through all of them
+    const CURVE = [0, 0.25, 0.5, 0.75].map((share) => Array.from({ length: 8 }, (_, i) => {
+        const x = Math.PI * (i - 3 - share);
+        return x ? Math.sin(x) / x * Math.cos(x / 8) ** 2 : 1;
+    }));
+    const TEXT_WHITE = 0.2;         // Of the text with vivid colors, which makes it lighter than the bars
+    const TIP_DELAY = 300;          // ms, as the tooltips of the page
+    const MAX_WAIT = 2;             // Numbers, a spike in a fading signal comes before its warning
 
     // Beyond these the levels can be more than about 2 kHz wrong
     const LEAST_SIGNAL = 40;        // dBf
@@ -90,6 +152,7 @@
             { key: 'left', name: 'L', at: 36, ticks: DB_TICKS, lowest: -30, highest: 3, digits: 1, hold: true },
             { key: 'right', name: 'R', at: 68, lowest: -30, highest: 3, digits: 1, hold: true }
         ] },
+        vector: { side: 'left', bars: [], least: 120 },     // As wide as high, and also on phones
         channel: { side: 'right', width: 92, bars: [
             { key: 'aci', name: 'ACI', at: 34, ticks: PERCENT_TICKS, highest: 100, digits: 0, unit: '%' },
             { key: 'cci', name: 'CCI', at: 66, highest: 100, digits: 0, unit: '%' }
@@ -98,14 +161,15 @@
     const PHONE_BARS = [['pilot', 'Pilot', 12, 2], ['peak', 'MPX', 125, 1], ['rds', 'RDS', 12, 2]];
 
     const MENU = [
-        ['scope', 'Oscilloscope'],
-        ['scopeDecay'],
+        ['view'],
         null,
         ['fill', 'Stronger Fill'],
+        ['vivid', 'Vivid Colors'],
         ['blur', 'Blur Background'],
         ['levels', 'Pilot / MPX / RDS'],
         ['sides', 'MPX + / -'],
         ['sound', 'Left / Right'],
+        ['vector', 'Vectorscope'],
         ['channel', 'ACI / CCI'],
         ['power', 'MPX Power'],
         ['loudness', 'Loudness (LKFS)'],
@@ -113,22 +177,46 @@
         null
     ];
 
-    // Rows of buttons in the menus. Detail and what follows are only for the sharp spectrum
+    // The last line of the menu opens the settings of the display: their name, and the rows with their defaults
+    const SETTINGS = {
+        spectrum: ['Spectrum Settings', {
+            method: 'smooth', length: 7.6, snapshots: 2, decay: 'fast', window: 'hann', detail: 300, width: 100, clean: true, floor: -80, maxKhz: LAST_KHZ
+        }],
+        scope: ['Oscilloscope Settings', { scopeLength: 28, scopeDecay: 'medium' }],
+        wide: ['RF Spectrum Settings', { wideWidth: 'auto', wideSnapshots: 2, wideDecay: 'fast', wideWindow: 'hann' }]
+    };
+    const SHARP_ONLY = ['detail', 'width', 'clean'];
+
+    // Rows of buttons in the menus
+    const SNAPSHOTS = ['Snapshots', [1, 2, 4, 8, 16]];
+    const DECAY = ['Decay Rate', Object.keys(DECAYS)];
+    const WINDOW = ['Window', ['none', 'hann', 'blackman']];
     const CHOICES = {
-        scopeDecay: ['Oscilloscope Decay', Object.keys(SCOPE_DECAYS)],
-        floor: ['Spectrum Floor (dB)', [-60, -70, -80, -90, -100]],
-        maxKhz: ['Max Frequency (kHz)', [60, LAST_KHZ]],
+        view: ['Display', VIEWS, ['MPX', 'Scope', 'RF', 'Waterfall']],
         method: ['Method', ['raw', 'smooth', 'sharp']],
         length: ['Snapshot Length (ms)', [3, 7.6]],
-        snapshots: ['Snapshots', [1, 2, 4, 8, 16]],
-        decay: ['Decay Rate', Object.keys(DECAYS)],
-        window: ['Window', ['none', 'hann', 'blackman']],
+        snapshots: SNAPSHOTS,
+        decay: DECAY,
+        window: WINDOW,
         detail: ['Detail', [50, 100, 200, 300, 450]],
-        width: ['Line Width (Hz)', [400, 200, 100]]
+        width: ['Line Width (Hz)', [400, 200, 100]],
+        floor: ['Spectrum Floor (dB)', [-60, -70, -80, -90, -100]],
+        maxKhz: ['Max Frequency (kHz)', [60, LAST_KHZ]],
+        scopeLength: ['Length (ms)', Object.keys(SCOPE_LENGTHS).map(Number)],
+        scopeDecay: ['Decay Rate', Object.keys(SCOPE_DECAYS)],
+        wideWidth: ['Width (kHz)', ['auto', 600]],      // Automatic is 600 on FM and 40 in the other modes
+        wideSnapshots: SNAPSHOTS,
+        wideDecay: DECAY,
+        wideWindow: WINDOW
     };
-    const SPECTRUM_DEFAULTS = { method: 'smooth', length: 7.6, snapshots: 2, decay: 'fast', window: 'hann', detail: 300, width: 100, clean: true };
-    const SHARP_ONLY = ['detail', 'width', 'clean'];
     const MOST_SNAPSHOTS = 16;
+
+    // What can be dragged in these views: default, least and most. The share of the height above
+    // the waterfall, and the ends of the scale in dBf, which are automatic without a number
+    const DRAGGED = {
+        waterfallTop: [0.42, 0.2, 0.8],
+        ...Object.fromEntries(['fmLow', 'fmHigh', 'amLow', 'amHigh'].map((key) => [key, [null, WIDE_LOWEST, WIDE_HIGHEST]]))
+    };
 
     const container = document.querySelector('.canvas-container');
     if (!container) return;
@@ -175,6 +263,19 @@
         }
         .mpx-graph-choices button[aria-pressed="true"] { background: var(--color-4); color: var(--color-main); font-weight: 600; }
         [aria-disabled="false"] > .mpx-graph-choices button:disabled { opacity: 0.4; }
+        @media (min-width: 375px) {
+            .mpx-graph-settings > div:not([role]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 14px; }
+            .mpx-graph-settings .mpx-graph-choices { flex: none; width: 200px; margin: 0; }
+        }
+
+        /* As the tooltips of the page */
+        .mpx-graph-tip {
+            position: fixed; z-index: 1000; padding: 5px 25px; border: 2px solid var(--color-3); border-radius: 15px; box-sizing: border-box;
+            background: var(--color-2); color: var(--color-text); font-size: 14px; text-align: center; white-space: nowrap;
+            pointer-events: none; opacity: 0; transition: opacity 0.3s;
+        }
+        .mpx-graph-tip small { display: block; font-size: 11px; opacity: 0.6; }
+        .mpx-graph-tip .mpx-graph-unsure { opacity: ${DOUBT_ALPHA}; }
 
         #mpx-phone { display: none; }
         @media ${PHONE} {
@@ -208,14 +309,19 @@
 
     // For new visitors, the browser keeps what they change
     const options = {
-        scope: false, fill: false, blur: false, levels: true, sides: false, percent: false, sound: true, channel: true,
-        power: true, loudness: false, bandwidth: false, scopeDecay: 'medium', floor: -80, maxKhz: LAST_KHZ, ...SPECTRUM_DEFAULTS
+        view: 'spectrum', fill: false, vivid: false, blur: false, levels: true, sides: false, percent: false, sound: true, vector: false, vectorFixed: false,
+        channel: true, power: true, loudness: false, bandwidth: false,
+        ...Object.assign({}, ...Object.values(SETTINGS).map(([, defaults]) => defaults)),
+        ...Object.fromEntries(Object.entries(DRAGGED).map(([key, [value]]) => [key, value]))
     };
     try {
         const saved = JSON.parse(localStorage.getItem(OPTIONS_KEY));
-        for (const key of Object.keys(options)) {
-            if (CHOICES[key] ? CHOICES[key][1].includes(saved?.[key]) : typeof saved?.[key] === 'boolean') options[key] = saved[key];
-        }
+        const isUsable = (key, value) => {
+            if (CHOICES[key]) return CHOICES[key][1].includes(value);
+            return DRAGGED[key] ? Number.isFinite(value) && value >= DRAGGED[key][1] && value <= DRAGGED[key][2] : typeof value === 'boolean';
+        };
+        for (const key of Object.keys(options)) if (isUsable(key, saved?.[key])) options[key] = saved[key];
+        if (saved?.scope === true) options.view = 'scope';  // From before there were four
     } catch {}
     canvas.classList.toggle('mpx-graph-blur', options.blur);
 
@@ -230,9 +336,10 @@
     let connectAt = 0;
     let status = '';
     let lastFrame = 0;
-    let hoverX = null;
+    let hoverX = null, hoverY = null;
+    let grip = null;                // What was pressed last, when it can be dragged
 
-    let view = options.scope;       // The one that is drawn, it fades out before the other comes
+    let view = options.view;        // The one that is drawn, it fades out before the other comes
     let viewAlpha = 1;
     let pieces = [];                // The last snapshots, without the offset of the tuning
     let series = null, rate = 0;
@@ -248,9 +355,29 @@
     let grid = { first: 0, step: 1 };   // kHz, of the points
     let waves = [];
     let band = { high: 0, low: 0, highAt: 0, lowAt: 0 };
+    let noWide = false;             // The firmware of the tuner is too old for the 600 kHz
+    let isAm = false;               // Without the numbers in the corner, which are all for FM
+    let rows = [];                  // Of the waterfall in dBf, the newest first
+    let lastPowers = [];            // The last snapshots on this frequency
+    let wideStock = [], wideGaps = [];
+    let wideArrived = 0, wideAt = 0, widePace = WIDE_GAP;       // wideAt is the turn of the next one
+    let wideTarget = null, wideStart = null, wideStartAt = 0;
+    let wideNow = null, wideShown = null;       // Glides from picture to picture, and what follows it
+    let wideGoal = null, wideRange = null;      // dBf, the scale
+    let passband = null;            // kHz from the station
+    const waterfall = document.createElement('canvas').getContext('2d');
+    let paintedFor = '', paletteFor = '', palette = null;
+    let vectors = [], vectorAt = 0, vectorGap = 250;    // The last snapshots of the vectorscope, ms between them
+    let vectorReach = VECTOR_LEAST;     // kHz, of its circle
+    const beam = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    let beamAt = 0;
     const meters = {};
     let power = null;
     let noise = null;
+    let phase = null;               // Degrees, of RDS against the pilot
+    let maxima = {}, maximaFor = '', maximaFrom = 0;
+    let tip = null, tipFor = '', tipAt = 0;
+    let vivid = { from: '' };
     let shortTerm = null, integrated = null;    // LKFS
     let numbers = {};
     let numbersAt = 0;
@@ -265,7 +392,10 @@
     // What the server sends: the graph with the levels, only the levels of the phone, or nothing
     function getRequest() {
         if (document.hidden) return '';
-        if (isOpen) return JSON.stringify({ type: MESSAGE, value: { view: options.scope ? 'scope' : 'spectrum', sound: options.sound, fine: options.length > 3, loudness: options.loudness } });
+        if (isOpen) {
+            const { view, sound, vector, length, scopeLength, wideWindow, wideWidth, loudness } = options;
+            return JSON.stringify({ type: MESSAGE, value: { view: isWide(view) ? 'wide' : view, sound, vector, fine: length > 3, quick: scopeLength === 3, window: wideWindow, narrow: wideWidth === 'auto', loudness } });
+        }
         return phoneRow?.offsetParent ? JSON.stringify({ type: MESSAGE, value: { view: 'levels' } }) : '';
     }
 
@@ -306,7 +436,7 @@
         current?.close();
     }
 
-    const isSound = (key) => key === 'left' || key === 'right';
+    const isSound = (key) => SOUNDS.includes(key);
     const getNothing = (key) => (isSound(key) ? SILENCE : 0);
 
     function setMeter(key, value) {
@@ -357,11 +487,13 @@
 
     function receive(value) {
         if (value.status) {
-            status = STATUS[value.status] || '';
+            status = value.status in STATUS || value.status in WIDE_STATUS ? value.status : '';
             target?.fill(LOWEST_DB);
+            clearWide();
             pieces = [];
             waves = [];
-            power = noise = shortTerm = integrated = null;
+            vectors = [];
+            power = noise = phase = shortTerm = integrated = null;
             for (const meter of Object.values(meters)) meter.on = false;
             return;
         }
@@ -386,15 +518,106 @@
             if (high >= band.high) Object.assign(band, { high, highAt: now });
             if (low <= band.low) Object.assign(band, { low, lowAt: now });
             if (waves.length) waves.at(-1).until = now;
-            waves = [...waves, { values, ms: value.ms, from: now }].slice(-1 - OLD_WAVES);
+            waves = [...waves.filter(({ ms }) => ms === value.ms), { values, ms: value.ms, from: now }].slice(-1 - OLD_WAVES);
         }
+        if (value.wide) addWide(value);
+        if (value.vector) addVector(value);
         if (value.levels) {
+            noWide = value.noWide === true;
+            isAm = value.am === true;
             for (const key of ['pilot', 'peak', 'high', 'low', 'rds']) setMeter(key, value.levels[key]);
-            for (const key of ['left', 'right']) if (value.levels[key] !== undefined) setMeter(key, value.levels[key]);
+            for (const key of SOUNDS) if (value.levels[key] !== undefined) setMeter(key, value.levels[key]);
             power = value.levels.power ?? null;
             noise = value.levels.noise ?? null;
+            phase = value.levels.phase ?? null;
             ({ shortTerm = null, integrated = null } = value.levels);
         }
+    }
+
+    const toPower = (db) => 10 ** (db / 10);
+    const toDb = (power) => 10 * Math.log10(power);
+
+    function clearWide() {
+        rows = [];
+        wideStock = [];
+        wideTarget = wideStart = wideNow = wideShown = wideGoal = wideRange = passband = null;
+    }
+
+    const isSamePlace = (one, other) => one.khz === other?.khz && one.span === other.span;
+
+    // After tuning the first one shows at once
+    function addWide({ wide, khz, span = WIDE_SPAN }) {
+        const now = performance.now(), value = { wide, khz, span };
+        if (!isSamePlace(value, wideStock[0] ?? rows[0])) {
+            wideStock = [];
+            wideAt = now;
+        } else wideGaps = [...wideGaps, Math.min(now - wideArrived, LONGEST_GAP)].slice(-WIDE_GAPS);
+        wideArrived = now;
+        wideStock = [...wideStock, value].slice(-WIDE_STOCK);
+    }
+
+    // One that waits evens out the times at which they come, and the delay stays the same
+    function takeWide(now) {
+        if (!wideStock.length || now < wideAt) return;
+        showWide(wideStock.shift());
+        const mean = wideGaps.length ? wideGaps.reduce((sum, ms) => sum + ms) / wideGaps.length : WIDE_GAP;
+        widePace = mean * (!wideStock.length ? WIDE_SLOWER : wideStock.length > 1 ? WIDE_FASTER : 1);
+        wideStartAt = now;
+        wideAt = (now - wideAt < 2 * FRAME_TIME ? wideAt : now) + widePace;
+    }
+
+    function showWide({ wide, khz, span }) {
+        const own = Float32Array.from(atob(wide), (char) => toPower(char.charCodeAt(0) / WIDE_BYTE_STEPS + WIDE_LOWEST));
+        const isNew = !isSamePlace({ khz, span }, rows[0]);
+        if (span !== rows[0]?.span) rows = [];
+        lastPowers = [own, ...isNew ? [] : lastPowers].slice(0, MOST_SNAPSHOTS);
+        const getMean = (count) => {
+            const list = lastPowers.slice(0, count);
+            return own.map((_, i) => list.reduce((sum, powers) => sum + powers[i], 0) / list.length);
+        };
+        rows = [{ khz, span, values: getMean(Math.min(WATERFALL_AVERAGE, options.wideSnapshots)).map(toDb), at: performance.now() }, ...rows].slice(0, WATERFALL_ROWS);
+        const powers = getMean(WIDE_AVERAGE);
+        wideTarget = getMean(options.wideSnapshots).map(toDb);
+        if (isNew) wideNow = wideShown = wideTarget;
+        wideStart = wideNow;
+
+        // The noise is where most of the quiet parts are
+        const groups = [];
+        for (let i = 0; i < powers.length; i += WIDE_GROUP) groups.push(toDb(powers.slice(i, i + WIDE_GROUP).reduce((sum, power) => sum + power) / Math.min(WIDE_GROUP, powers.length - i)));
+        const noise = groups.sort((a, b) => a - b)[Math.floor(groups.length / 5)];
+        const low = noise - WIDE_MARGIN, high = Math.max(low + WIDE_RANGE, Math.max(...wideTarget) + WIDE_MARGIN);
+        if (isNew) wideGoal = { low, high };
+        if (Math.abs(low - wideGoal.low) > WIDE_CALM.low) wideGoal.low = low;
+        if (high > wideGoal.high || high < wideGoal.high - WIDE_CALM.high) wideGoal.high = high;
+        wideRange ??= getScale();
+    }
+
+    const getScaleKey = (end) => (isAm ? 'am' : 'fm') + end;
+
+    // An end that was dragged stays, the other one is automatic
+    function getScale() {
+        const [fixedLow, fixedHigh] = ['Low', 'High'].map((end) => options[getScaleKey(end)]);
+        const low = fixedLow ?? Math.min(wideGoal.low, (fixedHigh ?? Infinity) - WIDE_LEAST);
+        return { low, high: Math.max(fixedHigh ?? wideGoal.high, low + WIDE_LEAST) };
+    }
+
+    // Up is the same in both channels, sideways the difference between them
+    function addVector({ vector, highest }) {
+        const now = performance.now(), passed = Math.min(now - vectorAt, LONGEST_GAP), values = getBytes(vector), points = [];
+        vectorGap += (passed - vectorGap) / 8;
+        vectorAt = now;
+        const scale = highest / 127 * Math.SQRT1_2, last = values.length / 2 - 1;
+        for (let i = 0; i <= last; i++) for (const shares of CURVE) {
+            let left = 0, right = 0;
+            shares.forEach((share, j) => {
+                const k = 2 * Math.min(last, Math.max(0, i + j - 3));
+                left += share * values[k];
+                right += share * values[k + 1];
+            });
+            points.push([(right - left) * scale, (left + right) * scale]);
+        }
+        const reach = Math.max(...points.map(([x, y]) => Math.hypot(x, y)));
+        vectors = [...vectors, { points, reach, from: now, time: vectorGap, drawn: 0 }].slice(-VECTOR_KEPT);
     }
 
     // After the level: CCI, ACI and the bandwidth that the chip uses now, -1 when the tuner has none
@@ -423,10 +646,18 @@
         }
     }
 
-    // The chip says 56 kHz with the filters below that
+    // The chip says 56 kHz with the filters below that, and always 3 or 4 on AM
     function getBandwidth() {
-        const chosen = Number(window.parsedData?.bw) / 1000;
-        return chosen >= 28 && chosen < 56 ? chosen : getSignal()[2];
+        const chosen = Number(window.parsedData?.bw) / 1000, [least, most] = isAm ? [0.1, 28] : [28, 56];
+        return chosen >= least && chosen < most ? chosen : getSignal()[2];
+    }
+
+    // Glides to what the filter lets through now, and stays when that is not known for a moment
+    function movePassband(passed) {
+        const width = getBandwidth(), sides = (isAm && ONE_SIDE[window.parsedData?.demod]) || [-0.5, 0.5];
+        if (!(width > 0)) return;
+        const wanted = sides.map((side) => side * width);
+        passband = passband?.map((khz, i) => follow(khz, wanted[i], passed, PASSBAND_MOVE, PASSBAND_MOVE)) ?? wanted;
     }
 
     function findDoubts(now) {
@@ -459,7 +690,7 @@
         colorChannel(now);
         if (now - numbersAt < NUMBER_TIME) return;
         numbersAt = now;
-        numbers = { power, shortTerm, integrated, bandwidth: getBandwidth() };
+        numbers = { power, phase, shortTerm, integrated, bandwidth: getBandwidth() };
         for (const [key, meter] of Object.entries(meters)) {
             // The peaks are the highest of a second, the others are steady enough
             if (key in LIMITS) {
@@ -471,18 +702,40 @@
                 numbers[key] = meter.on ? meter.target : null;
             }
         }
+        keepMaxima(now);
         showPhoneRow();
+    }
+
+    // Since tuning. Doubtful ones only count as long as there is nothing better
+    function keepMaxima(now) {
+        const { freq, ant } = window.parsedData ?? {}, place = `${freq} ${ant}`;
+        if (place !== maximaFor) [maxima, maximaFor, maximaFrom] = [{}, place, now + TUNE_TIME];
+        if (now < maximaFrom) return;
+        for (const key of ['pilot', 'peak', 'high', 'low', 'rds']) {
+            if (!Number.isFinite(numbers[key])) continue;
+            const max = maxima[key] ??= { sure: -Infinity, doubtful: -Infinity, waiting: [] };
+            if (isDoubtful(key)) {
+                max.doubtful = Math.max(max.doubtful, numbers[key]);
+                max.waiting = [];
+            } else {
+                max.waiting.push(numbers[key]);
+                if (max.waiting.length > MAX_WAIT) max.sure = Math.max(max.sure, max.waiting.shift());
+            }
+        }
     }
 
     const getNumber = (key, digits, unit = '', scale = 1) => (Number.isFinite(numbers[key]) ? (numbers[key] * scale).toFixed(digits).replace(/^-(?=[0.]+$)/, '') + unit : '--');
 
+    const getVectorRadius = () => canvas.clientHeight / 2 - VECTOR_EDGE;
+
     // What fits: the most important ones first
     function getLayout(width) {
         const layout = { left: EDGE.left, right: width - EDGE.right, groups: [] };
-        for (const key of ['levels', 'sound', 'channel']) {
-            const { side, width: size, bars } = GROUPS[key === 'levels' && options.sides ? 'sides' : key];
+        for (const key of ['levels', 'vector', 'sound', 'channel']) {
+            const square = 2 * getVectorRadius() + (options.vectorFixed ? 28 : 10);
+            const { side, width: size = square, bars, least = LEAST_WIDTH } = GROUPS[key === 'levels' && options.sides ? 'sides' : key];
             if (!options[key] || (key === 'levels' && phoneRow?.offsetParent)) continue;
-            if (layout.right - layout.left - size < LEAST_WIDTH) continue;
+            if (layout.right - layout.left - size < least) continue;
             if (side === 'right') layout.right -= size;
             const x = side === 'left' ? layout.left - EDGE.left : layout.right + EDGE.right;
             if (side === 'left') layout.left += size;
@@ -546,6 +799,100 @@
         ctx.restore();
     }
 
+    // Like the tube of an oscilloscope: the beam draws a snapshot until the next one comes, then it only fades
+    function moveBeam(radius, scale, style, now) {
+        const ratio = window.devicePixelRatio || 1, size = Math.round(2 * radius * ratio);
+        if (beam.canvas.width !== size) beam.canvas.width = beam.canvas.height = size;
+        if (now - beamAt >= BEAM_STEP) {
+            const image = beam.getImageData(0, 0, size, size), { data } = image;
+            const share = Math.exp((beamAt - now) / Math.max(VECTOR_FADE, 2 * vectorGap));
+            // Without the 1 the rounding leaves a shadow
+            for (let i = 3; i < data.length; i += 4) data[i] = data[i] * share - 1;
+            beam.putImageData(image, 0, 0);
+            beamAt = now;
+        }
+        beam.setTransform(ratio, 0, 0, ratio, size / 2, size / 2);
+        beam.strokeStyle = style;
+        beam.lineJoin = 'round';
+        for (const vector of vectors) {
+            const { points, from, time } = vector, end = Math.min(points.length - 1, Math.floor((now - from) / time * points.length));
+            while (vector.drawn < end) {
+                const next = Math.min(end, vector.drawn + BEAM_PIECE), line = new Path2D();
+                let length = 0;
+                for (let i = vector.drawn; i <= next; i++) {
+                    const [x, y] = points[i];
+                    line.lineTo(x * scale, -y * scale);
+                    if (i > vector.drawn) length += Math.hypot(x - points[i - 1][0], y - points[i - 1][1]) * scale;
+                }
+                const light = BEAM_SLOW / (BEAM_SLOW + length / (next - vector.drawn));
+                for (const [width, alpha] of BEAM_WIDTHS) {
+                    beam.lineWidth = width;
+                    beam.globalAlpha = alpha * light;
+                    beam.stroke(line);
+                }
+                vector.drawn = next;
+            }
+        }
+    }
+
+    // A channel alone is on its own diagonal. With the fixed scale the marks are where one of them has that level
+    function drawVector(x, color, now, passed) {
+        const radius = getVectorRadius(), middle = radius + VECTOR_EDGE, side = radius * Math.SQRT1_2;
+        const top = radius * 0.95, isFixed = options.vectorFixed;
+        ctx.save();
+        ctx.fillStyle = color('--color-5');
+        ctx.font = '10px "Titillium Web", sans-serif';
+        ctx.strokeStyle = color('--color-3-transparent');
+        ctx.globalAlpha = 0.6;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (!isFixed) ctx.arc(x, middle, radius, 0, 2 * Math.PI);
+        for (const [dx, dy] of isFixed ? [[top / 2, top / 2], [top / 2, -top / 2], [0, top], [top, 0]] : [[side, side], [side, -side], [0, radius], [radius, 0]]) {
+            ctx.moveTo(x - dx, middle - dy);
+            ctx.lineTo(x + dx, middle + dy);
+        }
+        for (const db of isFixed ? VECTOR_MARKS : []) {
+            const size = top * 10 ** (db / 20);
+            [[0, -1], [1, 0], [0, 1], [-1, 0], [0, -1]].forEach(([dx, dy], i) => ctx[i ? 'lineTo' : 'moveTo'](x + dx * size, middle + dy * size));
+        }
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        if (isFixed) for (const db of VECTOR_MARKS) ctx.fillText(db, x + radius + 4, middle - top * 10 ** (db / 20) + 4);
+        ctx.textAlign = 'center';
+        for (const [name, way] of [['L', -1], ['R', 1]]) ctx.fillText(name, x + way * (side + 9), middle - side - 2);
+
+        const reach = Math.max(VECTOR_LEAST, ...vectors.filter(({ from }) => now - from < BAND_HOLD).map((vector) => vector.reach));
+        vectorReach = follow(vectorReach, reach, passed, BAR_RISE, BAND_HOLD);
+        const doubtful = isDoubtful('vector');
+        moveBeam(radius, top / (isFixed ? VECTOR_TOP : vectorReach), doubtful ? GREY : color('--color-4'), now);
+        // The second time only makes the strong parts brighter than the theme
+        for (const [mode, alpha] of [['source-over', 1], ['lighter', doubtful ? 0 : 0.6]]) {
+            ctx.globalCompositeOperation = mode;
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(beam.canvas, x - radius, middle - radius, 2 * radius, 2 * radius);
+        }
+        ctx.restore();
+        drawCorners(x, radius + 4, color);
+    }
+
+    // The height and the width of the vectorscope as numbers, in the corners below it
+    function drawCorners(x, side, color) {
+        const bottom = canvas.clientHeight - 6;
+        for (const [key, way] of [['sum', -1], ['diff', 1]]) {
+            const value = numbers[key], doubtful = isDoubtful(key);
+            ctx.save();
+            ctx.textAlign = way < 0 ? 'left' : 'right';
+            ctx.fillStyle = color('--color-5');
+            ctx.font = '12px "Titillium Web", sans-serif';
+            ctx.fillText(key.toUpperCase(), x + way * side, bottom);
+            ctx.font = '11px "Titillium Web", sans-serif';
+            if (doubtful) ctx.globalAlpha = DOUBT_ALPHA;
+            else if (value > SOUND_LIMITS.yellow) ctx.fillStyle = value > SOUND_LIMITS.red ? RED : YELLOW;
+            ctx.fillText(value > SILENCE ? getNumber(key, value > -9.95 ? 1 : 0) : '--', x + way * side, bottom - 12);
+            ctx.restore();
+        }
+    }
+
     function drawLines(lines, layout, getY, color) {
         ctx.font = '12px "Titillium Web", sans-serif';
         ctx.fillStyle = color('--color-5');
@@ -572,65 +919,142 @@
         const isNarrow = right - left < 400;
         for (const [khz, name, short] of MARKERS) ctx.fillText(isNarrow ? short : name, getX(khz), height - 6);
 
-        if (shown) {
-            const line = new Path2D();
-            shown.forEach((db, i) => line.lineTo(getX(grid.first + i * grid.step), getY(db)));
-            const area = new Path2D(line);
-            area.lineTo(getX(grid.first + (shown.length - 1) * grid.step), bottom);
-            area.lineTo(getX(grid.first), bottom);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(left - 1, 0, right - left + 2, height);
-            ctx.clip();
-            ctx.fillStyle = color(options.fill ? '--color-4-transparent' : '--color-1-transparent');
-            ctx.fill(area);
-            ctx.strokeStyle = color('--color-4');
-            ctx.lineWidth = 1.5;
-            ctx.lineJoin = 'round';
-            ctx.stroke(line);
-            ctx.restore();
-        }
+        if (shown) drawCurve(shown, (i) => getX(grid.first + i * grid.step), getY, { left, right }, bottom, color);
         if (status) return;
+        drawMarks(MARKERS.map(([khz]) => getX(khz)), bottom, color);
+        if (shown) drawHover(shown, (x) => ((x - left) / (right - left) * options.maxKhz - grid.first) / grid.step, getY, { left, right }, color, (i, db) => `${(grid.first + i * grid.step).toFixed(1)} kHz (${db.toFixed(1)} dB)`);
+    }
 
+    function drawCurve(values, getX, getY, { left, right }, bottom, color) {
+        const line = new Path2D();
+        values.forEach((value, i) => line.lineTo(getX(i), getY(value)));
+        const area = new Path2D(line);
+        area.lineTo(getX(values.length - 1), bottom);
+        area.lineTo(getX(0), bottom);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(left - 1, 0, right - left + 2, bottom + 1);
+        ctx.clip();
+        ctx.fillStyle = color(options.fill ? '--color-4-transparent' : '--color-1-transparent');
+        ctx.fill(area);
+        ctx.strokeStyle = color('--color-4');
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = 'round';
+        ctx.stroke(line);
+        ctx.restore();
+    }
+
+    function drawMarks(places, bottom, color) {
         ctx.save();
         ctx.globalAlpha *= 0.5;
         ctx.strokeStyle = color('--color-5');
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 4]);
-        for (const [khz] of MARKERS) {
+        for (const x of places) {
             ctx.beginPath();
-            ctx.moveTo(getX(khz), EDGE.top);
-            ctx.lineTo(getX(khz), bottom);
+            ctx.moveTo(x, EDGE.top);
+            ctx.lineTo(x, bottom);
             ctx.stroke();
         }
         ctx.restore();
-        drawHover(left, right, getX, getY, color);
     }
 
-    // The highest point near the mouse
-    function drawHover(left, right, getX, getY, color) {
-        if (hoverX === null || !shown || hoverX < left || hoverX > right) return;
-        const end = Math.min(shown.length - 1, Math.floor((options.maxKhz - grid.first) / grid.step));
-        const toPoint = (x) => Math.min(end, Math.max(0, Math.round(((x - left) / (right - left) * options.maxKhz - grid.first) / grid.step)));
-        const first = toPoint(hoverX - HOVER_REACH), last = toPoint(hoverX + HOVER_REACH);
-        let best = first;
-        for (let i = first; i <= last; i++) if (shown[i] > shown[best]) best = i;
+    const getWideEnd = (bottom) => (view === 'waterfall' ? Math.round(EDGE.top + (bottom - EDGE.top) * options.waterfallTop) : bottom);
 
-        // A line between two points belongs to both
-        let sum = 0, place = 0;
-        for (let i = Math.max(0, best - 1); i <= Math.min(shown.length - 1, best + 1); i++) {
-            const share = 10 ** (shown[i] / 10);
-            sum += share;
-            place += share * i;
+    // The 600 or 40 kHz around the station, with their last snapshots below it
+    function drawWide({ left, right }, bottom, height, color, passed) {
+        const hasWaterfall = view === 'waterfall', end = getWideEnd(bottom);
+        if (!rows.length) return;
+        const goal = getScale();
+        for (const key of ['low', 'high']) wideRange[key] = follow(wideRange[key], goal[key], passed, WIDE_MOVE, WIDE_MOVE);
+        const { low, high } = wideRange, { khz: middle, span } = rows[0], isFine = span < WIDE_SPAN;
+        const tuned = middle + (Number(window.parsedData?.fine) || 0) / 1000;
+        const getY = (db) => end - Math.min(1, Math.max(0, (db - low) / (high - low))) * (end - EDGE.top);
+        const getX = (khz) => left + (khz - middle + span) / (2 * span) * (right - left);
+
+        movePassband(passed);
+        if (passband) {
+            const [from, to] = passband.map((khz) => getX(tuned + khz));
+            ctx.save();
+            ctx.globalAlpha *= PASSBAND_ALPHA;
+            ctx.fillStyle = color('--color-4');
+            ctx.fillRect(from, EDGE.top, to - from, end - EDGE.top);
+            ctx.restore();
         }
-        const khz = grid.first + place / sum * grid.step, db = shown[best];
-        const x = getX(grid.first + best * grid.step), y = getY(db);
+
+        const [unit, more] = WIDE_UNITS[localStorage.getItem('signalUnit')] ?? ['dBf', 0];
+        const getLines = (step) => {
+            const first = Math.ceil((low + more + 1) / step) * step;
+            return Array.from({ length: Math.max(0, Math.ceil((high + more - 1 - first) / step)) }, (_, i) => first + i * step);
+        };
+        const [, ...steps] = WIDE_STEPS.find(([range]) => high - low < range);
+        const step = steps.find((db) => db / (high - low) * (end - EDGE.top) >= WIDE_LINE_GAP) ?? steps.at(-1), lines = getLines(step);
+        drawLines(lines.length ? lines : getLines(step / 2), { left, right }, (db) => getY(db - more), color);
+        ctx.fillText(unit, right + 10, height - 6);
+
+        const sizes = isFine ? FINE_LABELS : WIDE_LABELS, size = sizes.find((khz) => (right - left) * khz / (2 * span) >= WIDE_LABEL_GAP) ?? sizes.at(-1);
+        ctx.textAlign = 'center';
+        for (let khz = Math.ceil(Math.max(0, middle - span) / size) * size; khz <= middle + span; khz += size) {
+            const text = (khz / 1000).toFixed(size < 10 ? 3 : isFine ? 2 : 1), x = getX(khz), half = ctx.measureText(text).width / 2;
+            if (x - half < left || x + half > right) continue;
+            ctx.fillText(text, x, height - 6);
+            ctx.beginPath();
+            ctx.moveTo(x, EDGE.top);
+            ctx.lineTo(x, end);
+            ctx.stroke();
+        }
+        if (hasWaterfall) drawWaterfall(left, end + 1, right - left, bottom - end - 1, color);
+        drawCurve(wideShown, (i) => left + i / (wideShown.length - 1) * (right - left), getY, { left, right }, end, color);
+        drawMarks([getX(tuned)], end, color);
+        drawHover(wideShown, (x) => (x - left) / (right - left) * (wideShown.length - 1), getY, { left, right }, color, (i, db) => `${((middle - span + i * 2 * span / (wideShown.length - 1)) / 1000).toFixed(isFine ? 4 : 3)} MHz (${(db + more).toFixed(1)} ${unit})`);
+    }
+
+    // A pixel for a snapshot. After tuning the older ones move to where they belong now
+    function drawWaterfall(left, top, width, height, color) {
+        const count = Math.min(rows.length, Math.floor(height)), columns = rows[0].values.length, step = 2 * rows[0].span / (columns - 1), noise = wideRange.low + WIDE_MARGIN + WATERFALL_NOISE;
+        const colors = getPalette(color), scale = (colors.length - 1) / (wideRange.high - noise);
+        const wanted = [rows[0].at, count, noise.toFixed(1), scale.toFixed(2), paletteFor].join();
+        if (wanted !== paintedFor) {
+            paintedFor = wanted;
+            [waterfall.canvas.width, waterfall.canvas.height] = [columns, count];
+            const image = waterfall.createImageData(columns, count), pixels = new Uint32Array(image.data.buffer);
+            rows.slice(0, count).forEach(({ khz, values }, y) => {
+                const shift = Math.round((rows[0].khz - khz) / step);
+                for (let x = Math.max(0, -shift); x < Math.min(columns, columns - shift); x++) {
+                    pixels[y * columns + x] = colors[Math.min(colors.length - 1, Math.max(0, Math.round((values[x + shift] - noise) * scale)))];
+                }
+            });
+            waterfall.putImageData(image, 0, 0);
+        }
+        ctx.drawImage(waterfall.canvas, left, top, width, count);
+    }
+
+    // From nothing to the color of the theme, and on to white. On a light background to black
+    function getPalette(color) {
+        const names = [color('--color-main'), color('--color-4')], from = names.join();
+        if (from === paletteFor) return palette;
+        paletteFor = from;
+        const [background, accent] = names.map(toRgb), end = getLight(background) < 128 ? 255 : 0;
+        palette = Uint32Array.from({ length: 256 }, (_, i) => {
+            const share = i / 255, more = Math.max(0, (share - WATERFALL_FULL) / (1 - WATERFALL_FULL));
+            const [red, green, blue] = accent.map((value) => Math.round(value + (end - value) * more * 0.9));
+            return Math.round(Math.min(1, share / WATERFALL_FULL) * 255) << 24 | blue << 16 | green << 8 | red;
+        });
+        return palette;
+    }
+
+    // The place under the mouse with the highest level near it
+    function drawHover(values, toPoint, getY, { left, right }, color, getText) {
+        if (hoverX === null || hoverX < left || hoverX > right) return;
+        const getPoint = (x) => Math.min(values.length - 1, Math.max(0, Math.round(toPoint(Math.min(x, right)))));
+        const db = Math.max(...values.slice(getPoint(hoverX - HOVER_REACH), getPoint(hoverX + HOVER_REACH) + 1));
+        const x = hoverX, y = getY(db);
         ctx.fillStyle = color('--color-text');
         ctx.beginPath();
         ctx.arc(x, y, 3.5, 0, 2 * Math.PI);
         ctx.fill();
 
-        const text = `${khz.toFixed(1)} kHz (${db.toFixed(1)} dB)`;
+        const text = getText(toPoint(hoverX), db);
         ctx.font = '12px "Titillium Web", sans-serif';
         const half = ctx.measureText(text).width / 2;
         const isHigh = y - 10 < EDGE.top + 10, isRight = x + 2 * half + 14 > right;
@@ -650,7 +1074,7 @@
         const getY = (khz) => middle - khz / SCOPE_KHZ * (bottom - EDGE.top) / 2;
         drawLines(SCOPE_LINES, { left, right }, getY, color);
         ctx.fillText('kHz', right + 10, height - 6);
-        const ms = waves.at(-1)?.ms ?? 27.68;
+        const ms = waves.at(-1)?.ms ?? SCOPE_LENGTHS[options.scopeLength];
         const getX = (time) => left + time / ms * (right - left);
         ctx.textAlign = 'center';
         const step = ms > 2 * SCOPE_STEP ? SCOPE_STEP : 1;
@@ -704,7 +1128,7 @@
             ctx.font = '12px "Titillium Web", sans-serif';
             ctx.fillText(name, end - 6 - size, y);
         });
-        if (options.levels || options.sound || options.power || options.loudness || phoneRow?.offsetParent) drawDoubts(right - 6, EDGE.top + 9 + rows.length * CORNER_ROW);
+        if (options.levels || options.sound || options.vector || options.power || options.loudness || phoneRow?.offsetParent) drawDoubts(right - 6, EDGE.top + 9 + rows.length * CORNER_ROW);
     }
 
     function drawDoubts(right, y) {
@@ -720,6 +1144,92 @@
         ctx.fillRect(x - 0.75, y - 1.5, 1.5, 1.5);
     }
 
+    // The bar under the mouse, or both that share a name, or the vectorscope
+    function getHovered() {
+        if (hoverX === null || menu) return null;
+        const group = getLayout(canvas.clientWidth).groups.find(({ x, size }) => hoverX >= x && hoverX < x + size);
+        if (group?.key === 'vector') return { name: 'vector', x: group.x + 5 + getVectorRadius() };
+        if (group?.key !== 'levels') return null;
+        const getWay = ({ at }) => Math.abs(group.x + at - hoverX);
+        const nearest = group.bars.reduce((best, bar) => (getWay(bar) < getWay(best) ? bar : best));
+        const bars = nearest.pair ? group.bars.filter(({ pair }) => pair) : [nearest];
+        return { name: bars[0].key, bars, x: group.x + (bars[0].at + bars.at(-1).at) / 2 };
+    }
+
+    function getTipText({ name: hovered, bars }) {
+        if (hovered === 'vector') return VECTOR_TIPS[options.vectorFixed ? 'fixed' : 'automatic'].map((text, i) => (i ? `<small>${text}</small>` : text)).join('');
+        const getRow = (name, text, isUnsure) => `<div${isUnsure ? ' class="mpx-graph-unsure"' : ''}>${name}: ${text}</div>`;
+        const rows = bars.map(({ key, pair, digits }) => {
+            const { sure = -Infinity, doubtful = -Infinity, waiting = [] } = maxima[key] ?? {};
+            const best = Math.max(sure, ...waiting), value = best > -Infinity ? best : doubtful;
+            const text = options.percent ? `${(value / FULL_KHZ * 100).toFixed(1)}%` : `${value.toFixed(digits)} kHz`;
+            return getRow(pair ? `Max ${pair > 0 ? '+' : '-'}` : 'Max', value > -Infinity ? text : '--', best === -Infinity);
+        });
+        if (bars[0].key === 'rds') {
+            rows.push(getRow('Phase', `${numbers.phase > 0 ? '+' : ''}${getNumber('phase', 1, '\u00B0')}`, isDoubtful('rds')));
+            rows.push('<small>EN 50067: 0\u00B0 or 90\u00B0, \u00B110\u00B0</small>');
+        }
+        return rows.join('');
+    }
+
+    function hideTip() {
+        const old = tip;
+        tip = null;
+        tipFor = '';
+        if (!old) return;
+        old.style.opacity = 0;
+        setTimeout(() => old.remove(), TIP_DELAY);
+    }
+
+    function showTip(now) {
+        const hovered = getHovered(), name = hovered?.name ?? '';
+        if (name !== tipFor) {
+            hideTip();
+            tipFor = name;
+            tipAt = now;
+        }
+        if (!name || now - tipAt < TIP_DELAY) return;
+        if (!tip) {
+            tip = document.createElement('div');
+            tip.className = 'mpx-graph-tip';
+            document.body.appendChild(tip);
+        }
+        const text = getTipText(hovered), { left, top } = canvas.getBoundingClientRect();
+        if (tip.dataset.text !== text) tip.innerHTML = tip.dataset.text = text;
+        const { width, height } = tip.getBoundingClientRect();
+        tip.style.left = `${Math.max(8, left + hovered.x - width / 2)}px`;
+        tip.style.top = `${Math.max(8, top - height)}px`;
+        tip.style.opacity = 1;
+    }
+
+    const getLight = ([red, green, blue]) => 0.3 * red + 0.59 * green + 0.11 * blue;
+
+    function toRgb(name) {
+        const context = document.createElement('canvas').getContext('2d');
+        context.fillStyle = name;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    }
+
+    // The accent of the theme at its brightest and more saturated. A dark one on a light background is already strong
+    function getVivid(...names) {
+        const [background, accent] = names.map(toRgb);
+        const isDark = getLight(accent) <= getLight(background);
+        const top = Math.max(...accent), grey = Math.min(...accent) / 2;
+        const strong = isDark ? accent : accent.map((value) => Math.round((value - grey) / (top - grey) * 255));
+        const text = isDark ? accent : strong.map((value) => Math.round(value + (255 - value) * TEXT_WHITE));
+        return { '--color-4': `rgb(${strong})`, '--color-4-transparent': `rgba(${strong}, 0.6)`, '--color-5': `rgb(${text})` };
+    }
+
+    function getColors() {
+        const theme = getComputedStyle(document.documentElement);
+        const get = (name) => theme.getPropertyValue(name).trim();
+        if (!options.vivid) return get;
+        const names = [get('--color-main'), get('--color-main-bright')], from = names.join();
+        if (from !== vivid.from) vivid = { from, ...getVivid(...names) };
+        return (name) => vivid[name] ?? get(name);
+    }
+
     function draw(now, passed) {
         const width = canvas.clientWidth, height = canvas.clientHeight, ratio = window.devicePixelRatio || 1;
         const pixels = [Math.round(width * ratio), Math.round(height * ratio)];
@@ -727,30 +1237,35 @@
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
-        const theme = getComputedStyle(document.documentElement);
-        const color = (name) => theme.getPropertyValue(name).trim();
+        const color = getColors();
         const bottom = height - EDGE.bottom, layout = getLayout(width);
-        for (const { x, bars } of layout.groups) for (const bar of bars) drawBar(bar, x + bar.at, bottom, color, now);
+        for (const { key, x, size, bars } of layout.groups) {
+            for (const bar of bars) drawBar(bar, x + bar.at, bottom, color, now);
+            if (key === 'vector') drawVector(x + 5 + getVectorRadius(), color, now, passed);
+        }
 
-        if (view !== options.scope) {
+        if (view !== options.view) {
             viewAlpha -= passed / VIEW_FADE_TIME;
-            if (viewAlpha <= 0) view = options.scope;
+            if (viewAlpha <= 0) view = options.view;
         } else {
             viewAlpha += passed / VIEW_FADE_TIME;
         }
         viewAlpha = Math.min(1, Math.max(0, viewAlpha));
         ctx.save();
         ctx.globalAlpha = viewAlpha;
-        if (view) drawScope(layout, bottom, height, color, now, passed);
+        if (isWide(view)) drawWide(layout, bottom, height, color, passed);
+        else if (view === 'scope') drawScope(layout, bottom, height, color, now, passed);
         else drawSpectrum(layout, bottom, height, color);
         ctx.restore();
 
-        if (status) {
+        const text = isWide(view) ? WIDE_STATUS[status || (noWide ? 'old' : '')] : STATUS[status];
+        if (text) {
             ctx.textAlign = 'center';
             ctx.font = '16px "Titillium Web", sans-serif';
             ctx.fillStyle = color('--color-5');
-            ctx.fillText(status, (layout.left + layout.right) / 2, (EDGE.top + bottom) / 2 + (view ? -8 : 5));
-        } else drawCorner(layout, color);
+            ctx.fillText(text, (layout.left + layout.right) / 2, (EDGE.top + bottom) / 2 + (view === 'scope' ? -8 : 5));
+        }
+        if (!status && !isAm) drawCorner(layout, color);
     }
 
     // A hidden tab gets no frames
@@ -762,18 +1277,29 @@
         lastFrame = now;
         if (shown) {
             const [rise, fall] = DECAYS[options.decay];
-            const share = gap ?Math.min(1, (now - startedAt) / (gap * GLIDE)) : 1;
+            const share = gap ? Math.min(1, (now - startedAt) / (gap * GLIDE)) : 1;
             goal = target.map((db, i) => start[i] + (db - start[i]) * share);
             shown = shown.map((db, i) => follow(db, goal[i], passed, rise, fall));
+        }
+        takeWide(now);
+        if (wideShown) {
+            const [rise, fall] = DECAYS[options.wideDecay];
+            const share = Math.min(1, (now - wideStartAt) / (widePace * GLIDE));
+            wideNow = wideTarget.map((db, i) => wideStart[i] + (db - wideStart[i]) * share);
+            wideShown = wideShown.map((db, i) => follow(db, wideNow[i], passed, rise, fall));
         }
         if (options.channel) readChannel();
         move(now, Math.min(passed, 1000));
         draw(now, Math.min(passed, 1000));
+        if (!grip?.isHeld) canvas.style.cursor = hoverX !== null && getGrip(hoverX, hoverY, GRIP_REACH.mouse) ? 'ns-resize' : '';
+        showTip(now);
     }
 
     function showPhoneRow() {
         if (!phoneRow?.offsetParent) return;
+        const color = options.vivid ? getColors() : () => '';
         phoneRow.classList.toggle('mpx-phone-doubt', doubts.length > 0);
+        phoneRow.style.color = color('--color-5');
         PHONE_BARS.forEach(([key, , highest, digits], i) => {
             const part = phoneRow.children[i], number = getNumber(key, digits), doubtful = isDoubtful(key);
             const bar = part.querySelector('.mpx-phone-bar div').style;
@@ -781,7 +1307,7 @@
             part.querySelector('.mpx-phone-value').style.opacity = doubtful ? DOUBT_ALPHA : '';
             part.querySelector('span + span').textContent = number === '--' ? '' : 'kHz';
             bar.width = `${Math.min(1, (numbers[key] || 0) / highest) * 100}%`;
-            bar.backgroundColor = doubtful ? GREY : '';
+            bar.backgroundColor = doubtful ? GREY : color('--color-4');
         });
     }
 
@@ -800,7 +1326,7 @@
         container.classList.add('mpx-graph-open');
         for (const element of [button, phoneRow]) element?.classList.add('active');
         if (!wasFading) {
-            view = options.scope;
+            view = options.view;
             requestAnimationFrame(animate);
         }
         connect();
@@ -810,6 +1336,7 @@
         if (!isOpen) return;
         isOpen = false;
         hoverX = null;
+        hideTip();
         // While everything else is still invisible, or the signal graph shows in between
         if (wasSpectrumGraph && !spectrumGraphButton() && container.offsetParent) document.getElementById('spectrum-graph-button')?.click();
         for (const element of [button, phoneRow]) element?.classList.remove('active');
@@ -817,10 +1344,12 @@
         fadeTimer = setTimeout(() => {
             container.classList.remove('mpx-graph-fade', 'mpx-graph-phone');
             target = goal = shown = null;
+            clearWide();
             pieces = [];
             waves = [];
+            vectors = [];
             band.high = band.low = 0;
-            status = '';
+            status = maximaFor = '';
         }, FADE_TIME);
         connect();
     }
@@ -828,11 +1357,12 @@
     const toggle = () => (isOpen ? close() : open());
 
     function setOption(key, value) {
+        if (key === 'view' && !isWide(options.view)) clearWide();
         options[key] = value;
         try {
             localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
         } catch {}
-        if (key === 'scope') [waves, pieces] = [[], []];
+        if (key === 'view') [waves, pieces] = [[], []];
         canvas.classList.toggle('mpx-graph-blur', options.blur);
         connect();
         calculate();
@@ -844,10 +1374,19 @@
         menu = null;
     }
 
+    const getSettings = () => SETTINGS[isWide(options.view) ? 'wide' : options.view];
+    const getSettingsItem = () => menu[1].querySelector('[aria-haspopup]');
+
     function updateMenu() {
-        for (const element of menu?.flatMap((list) => [...list.querySelectorAll('[data-key]')]) ?? []) {
+        if (!menu) return;
+        const item = getSettingsItem(), [name] = getSettings();
+        if (item.textContent !== name) {
+            if (menu.length > 2) closeSettings();
+            item.textContent = name;
+        }
+        for (const element of menu.flatMap((list) => [...list.querySelectorAll('[data-key]')])) {
             const { key, value } = element.dataset;
-            const isOff = (SHARP_ONLY.includes(key) && options.method !== 'sharp') || (key === 'scopeDecay' && !options.scope);
+            const isOff = SHARP_ONLY.includes(key) && options.method !== 'sharp';
             if (value) {
                 element.setAttribute('aria-pressed', String(options[key]) === value);
                 element.disabled = isOff || (noFine && key === 'length' && value !== '3');
@@ -884,7 +1423,7 @@
     }
 
     function addChoices(list, key) {
-        const [name, values] = CHOICES[key];
+        const [name, values, texts = values] = CHOICES[key];
         const row = document.createElement('div');
         row.dataset.key = key;
         row.textContent = name;
@@ -894,7 +1433,7 @@
             const choice = document.createElement('button');
             choice.dataset.key = key;
             choice.dataset.value = value;
-            choice.textContent = String(value).replace(/^[a-z]/, (letter) => letter.toUpperCase());
+            choice.textContent = String(texts[values.indexOf(value)]).replace(/^[a-z]/, (letter) => letter.toUpperCase());
             choice.addEventListener('click', () => setOption(key, value));
             choices.appendChild(choice);
         }
@@ -909,25 +1448,30 @@
         list.focus();
     }
 
+    function closeSettings() {
+        const main = menu[1], item = getSettingsItem();
+        menu.pop().remove();
+        main.classList.remove('mpx-graph-behind');
+        main.style.visibility = '';
+        item.setAttribute('aria-expanded', false);
+        item.focus();
+    }
+
     // Beside the menu. Without room for that it takes its place, at the bottom so that the graph stays visible
-    function openSpectrumMenu(item) {
-        const main = item.parentElement;
-        const close = () => {
-            menu.pop().remove();
-            main.classList.remove('mpx-graph-behind');
-            main.style.visibility = '';
-            item.setAttribute('aria-expanded', false);
-            item.focus();
-        };
+    function openSettings() {
         if (menu.length > 2) {
-            close();
+            closeSettings();
             return;
         }
-        const list = createList(close);
-        for (const key of ['method', 'length', 'snapshots', 'decay', 'window', 'detail', 'width']) addChoices(list, key);
-        addItem(list, 'Reduce Noise', 'clean', () => setOption('clean', !options.clean));
+        const main = menu[1], item = getSettingsItem(), defaults = Object.entries(getSettings()[1]);
+        const list = createList(closeSettings);
+        list.classList.add('mpx-graph-settings');
+        for (const [key] of defaults) {
+            if (CHOICES[key]) addChoices(list, key);
+            else addItem(list, 'Reduce Noise', key, () => setOption(key, !options[key]));
+        }
         list.appendChild(document.createElement('hr'));
-        addItem(list, 'Default', null, () => { for (const [key, value] of Object.entries(SPECTRUM_DEFAULTS)) setOption(key, value); });
+        addItem(list, 'Default', null, () => { for (const [key, value] of defaults) setOption(key, value); });
         document.body.append(list);
         menu.push(list);
         updateMenu();
@@ -970,10 +1514,9 @@
                 if (key === 'sides' && options.sides) setOption('levels', true);
             });
         }
-        const spectrum = addItem(list, 'Spectrum Settings', null, () => openSpectrumMenu(spectrum));
-        spectrum.setAttribute('aria-haspopup', 'menu');
-        spectrum.setAttribute('aria-expanded', false);
-        for (const key of ['floor', 'maxKhz']) addChoices(list, key);
+        const item = addItem(list, '', null, openSettings);
+        item.setAttribute('aria-haspopup', 'menu');
+        item.setAttribute('aria-expanded', false);
 
         document.body.append(backdrop, list);
         menu = [backdrop, list];
@@ -1004,17 +1547,76 @@
         });
     }
 
+    const getPlace = ({ clientX, clientY }) => {
+        const { left, top } = canvas.getBoundingClientRect();
+        return [clientX - left, clientY - top];
+    };
+
+    // The line between spectrum and waterfall, or the upper or lower half of the dB scale
+    function getGrip(x, y, reach) {
+        if (!isWide(view) || !wideRange) return null;
+        const { left, right } = getLayout(canvas.clientWidth), end = getWideEnd(canvas.clientHeight - EDGE.bottom);
+        if (view === 'waterfall' && x >= left && x <= right && Math.abs(y - end) <= reach) return 'split';
+        if (x <= right || x > right + EDGE.right || y > end) return null;
+        return y < (EDGE.top + end) / 2 ? 'High' : 'Low';
+    }
+
+    // The scale is stretched so that the value under the pointer stays there
+    function drag(y) {
+        const { name, key, from, end, low, high } = grip, limit = (value, least, most) => Math.min(most, Math.max(least, value));
+        if (name === 'split') {
+            const [, least, most] = DRAGGED[key];
+            options[key] = limit((end + y - from - EDGE.top) / (canvas.clientHeight - EDGE.bottom - EDGE.top), least, most);
+            return;
+        }
+        if (!wideRange) return;
+        if (name === 'High') options[key] = limit(low + (high - low) * (end - from) / Math.max(1, end - y), wideRange.low + WIDE_LEAST, WIDE_HIGHEST);
+        else options[key] = limit(high - (high - low) * (from - EDGE.top) / Math.max(1, y - EDGE.top), WIDE_LOWEST, wideRange.high - WIDE_LEAST);
+        wideRange[name.toLowerCase()] = options[key];
+    }
+
+    // Before the long press of the menu, which is not for these places
+    canvas.addEventListener('pointerdown', (event) => {
+        if (!event.isPrimary) return;
+        const [x, y] = getPlace(event), now = performance.now(), last = grip;
+        const name = event.button ? null : getGrip(x, y, GRIP_REACH[event.pointerType] ?? GRIP_REACH.touch);
+        grip = null;
+        if (!name) return;
+        event.stopImmediatePropagation();
+        canvas.setPointerCapture(event.pointerId);
+        canvas.style.cursor = 'ns-resize';
+        grip = { name, key: name === 'split' ? 'waterfallTop' : getScaleKey(name), from: y, end: getWideEnd(canvas.clientHeight - EDGE.bottom), ...wideRange, at: now, isHeld: true, isMoved: false };
+        if (last?.key !== grip.key || last.isMoved || now - last.at > DOUBLE_TIME) return;
+        for (const key of name === 'split' ? [grip.key] : ['Low', 'High'].map(getScaleKey)) setOption(key, DRAGGED[key][0]);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+        if (!grip?.isHeld || !event.isPrimary) return;
+        const [, y] = getPlace(event);
+        grip.isMoved ||= Math.abs(y - grip.from) >= DRAG_START;
+        if (grip.isMoved) drag(y);
+    });
+    canvas.addEventListener('lostpointercapture', () => {
+        if (!grip?.isHeld) return;
+        grip.isHeld = false;
+        if (grip.isMoved) setOption(grip.key, options[grip.key]);
+    });
+    // Or the page scrolls
+    canvas.addEventListener('touchstart', (event) => { if (grip?.isHeld) event.preventDefault(); }, { passive: false });
+
     addMenuTo(canvas);
     canvas.addEventListener('click', ({ clientX }) => {
+        if (grip) return;
         const at = clientX - canvas.getBoundingClientRect().left;
         const group = getLayout(canvas.clientWidth).groups.find(({ x, size }) => at >= x && at < x + size);
-        const key = group?.key === 'levels' ? 'percent' : 'scope';
-        setOption(key, !options[key]);
+        const key = { levels: 'percent', vector: 'vectorFixed' }[group?.key];
+        if (key) setOption(key, !options[key]);
+        else setOption('view', VIEWS[(VIEWS.indexOf(options.view) + 1) % VIEWS.length]);
     });
-    canvas.addEventListener('pointermove', ({ pointerType, clientX }) => {
-        if (pointerType === 'mouse') hoverX = clientX - canvas.getBoundingClientRect().left;
+    canvas.addEventListener('pointermove', (event) => { if (event.pointerType === 'mouse') [hoverX, hoverY] = getPlace(event); });
+    canvas.addEventListener('pointerleave', () => {
+        hoverX = null;
+        hideTip();
     });
-    canvas.addEventListener('pointerleave', () => { hoverX = null; });
 
     function createPhoneRow() {
         phoneRow = document.createElement('div');

@@ -30,8 +30,10 @@ const SOUND_LIMIT = 19000;
 const SOUND_START = 64;            // Values until the de-emphasis is right
 const LOWEST_SOUND = -60;           // dB
 const MOST_MISSED = 4;
+const VECTOR_STEP = 4;              // Enough points for 15 kHz
 
-const hann = Float64Array.from({ length: SAMPLES }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / SAMPLES));
+const getHann = (length) => Float64Array.from({ length }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / length));
+const hann = getHann(SAMPLES);
 const re = new Float64Array(FFT_LENGTH);
 const im = new Float64Array(FFT_LENGTH);
 const settings = new Map();
@@ -56,25 +58,27 @@ function getSettings(rate) {
 
 const getMeanSquare = (samples) => samples.reduce((sum, value) => sum + value * value, 0) / SAMPLES;
 
-// Highest level of both channels in dB, 0 dB is 75 kHz deviation
+// The left and right channel in kHz deviation, from samples of any length
 function getSound(samples, rate, isStereo, emphasis) {
     const { taps, middleScale, sideScale } = getSettings(rate);
     const step = 2 * Math.PI * 19000 / rate;
+    const { length } = samples, window = getHann(length);
 
     let a = 0, b = 0;
-    for (let i = 0; i < SAMPLES; i++) {
-        a += samples[i] * hann[i] * Math.sin(step * i);
-        b += samples[i] * hann[i] * Math.cos(step * i);
+    for (let i = 0; i < length; i++) {
+        a += samples[i] * window[i] * Math.sin(step * i);
+        b += samples[i] * window[i] * Math.cos(step * i);
     }
-    a *= 4 / SAMPLES;
-    b *= 4 / SAMPLES;
+    a *= 4 / length;
+    b *= 4 / length;
     const phase = Math.atan2(b, a);
     const middle = samples.map((value, i) => value - a * Math.sin(step * i) - b * Math.cos(step * i));
     const side = middle.map((value, i) => 2 * value * Math.sin(2 * (step * i + phase)));
 
     const share = 1 - Math.exp(-1e6 / rate / emphasis);
-    let left = 0, right = 0, highestLeft = 0, highestRight = 0;
-    for (let i = 0; i + SOUND_TAPS <= SAMPLES; i++) {
+    const sound = [[], []];
+    let left = 0, right = 0;
+    for (let i = 0; i + SOUND_TAPS <= length; i++) {
         let m = 0, s = 0;
         for (let j = 0; j < SOUND_TAPS; j++) m += middle[i + j] * taps[j];
         m *= middleScale;
@@ -85,11 +89,16 @@ function getSound(samples, rate, isStereo, emphasis) {
         left += (m + s - left) * (i ? share : 1);
         right += (m - s - right) * (i ? share : 1);
         if (i < SOUND_START) continue;
-        highestLeft = Math.max(highestLeft, Math.abs(left));
-        highestRight = Math.max(highestRight, Math.abs(right));
+        sound[0].push(left);
+        sound[1].push(right);
     }
-    return [highestLeft, highestRight].map((khz) => Math.max(LOWEST_SOUND, 20 * Math.log10(khz / FULL_KHZ + 1e-9)));
+    return sound;
 }
+
+const getHighest = (values) => values.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+
+// 0 dB is 75 kHz deviation
+const getLevel = (khz) => Math.max(LOWEST_SOUND, 20 * Math.log10(khz / FULL_KHZ + 1e-9));
 
 module.exports = () => {
     let power = null, powerRate = 0;
@@ -183,13 +192,26 @@ module.exports = () => {
             const rds = getBand(54600, 59400) * RDS_SCALE;
 
             // A snapshot misses most loud moments, the peak of the whole time tells by how much
-            const loudest = samples.reduce((max, value) => Math.max(max, Math.abs(value)), 0) * getScale(rate);
+            const loudest = getHighest(samples) * getScale(rate);
             const missed = (peak - pilot - rds) / Math.max(1, loudest - pilot - rds);
             const more = 20 * Math.log10(Math.min(MOST_MISSED, Math.max(1, missed || 1)));
             // The peak of one channel always has at least 0.7 of the pilot on top
             const most = peak > pilot ? Math.max(LOWEST_SOUND, 20 * Math.log10((peak - Math.SQRT1_2 * pilot) / FULL_KHZ)) : Infinity;
-            const [left, right] = getSound(samples, rate, pilot > STEREO_PILOT, emphasis).map((level) => Math.min(most, level + more));
-            return { pilot, rds, power: getPower(samples, now), left, right, noise: getNoise() };
+            const getPeak = (values) => {
+                const khz = getHighest(values);
+                return khz ? Math.min(most, getLevel(khz) + more) : LOWEST_SOUND;
+            };
+            const [l, r] = getSound(samples, rate, pilot > STEREO_PILOT, emphasis);
+            return {
+                pilot, rds, power: getPower(samples, now), left: getPeak(l), right: getPeak(r),
+                sum: getPeak(l.map((value, i) => (value + r[i]) / 2)), diff: getPeak(l.map((value, i) => (value - r[i]) / 2)), noise: getNoise()
+            };
+        },
+
+        // For the vectorscope: left and right of each point in turn, in kHz
+        getVector(samples, rate, pilot, emphasis) {
+            const [left, right] = getSound(samples, rate, pilot > STEREO_PILOT, emphasis);
+            return left.flatMap((value, i) => (i % VECTOR_STEP ? [] : [value, right[i]]));
         }
     };
 };

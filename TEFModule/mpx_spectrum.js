@@ -21,17 +21,11 @@ const LAST_KHZ = 73;
 const POINTS = 730;
 const LOWEST_DB = -100;
 
-const WINDOWS = { none: [1], hann: [0.5, -0.5], blackman: [0.35875, -0.48829, 0.14128, -0.01168] };
-
 const kept = new Map();
 function keep(key, create) {
     if (!kept.has(key)) kept.set(key, create());
     return kept.get(key);
 }
-
-const getWindow = (name, length) => Float64Array.from({ length }, (_, i) => (
-    WINDOWS[name].reduce((sum, value, n) => sum + value * Math.cos(2 * Math.PI * n * i / length), 0)
-));
 
 const getSum = (values) => values.reduce((sum, value) => sum + value, 0);
 
@@ -62,7 +56,7 @@ function getPower(values, size) {
 
 // The mean of the pieces
 function getPieceLines(pieces, rate, size, name) {
-    const window = keep(`window ${name} ${pieces[0].length}`, () => getWindow(name, pieces[0].length));
+    const window = keep(`window ${name} ${pieces[0].length}`, () => math.getWindow(name, pieces[0].length));
     const correction = getCorrection(rate, size), scale = (getSum(window) / 2) ** 2 * pieces.length;
     const lines = new Float64Array(size / 2);
     for (const samples of pieces) {
@@ -74,7 +68,7 @@ function getPieceLines(pieces, rate, size, name) {
 
 // The correlation of the window
 function getLag(name, length) {
-    const re = new Float64Array(FFT_LENGTH), im = new Float64Array(FFT_LENGTH), window = getWindow(name, length);
+    const re = new Float64Array(FFT_LENGTH), im = new Float64Array(FFT_LENGTH), window = math.getWindow(name, length);
     re.set(window);
     math.fft(re, im);
     for (let k = 0; k < FFT_LENGTH; k++) {

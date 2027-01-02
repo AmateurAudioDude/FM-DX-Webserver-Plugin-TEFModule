@@ -1,9 +1,10 @@
 /*
-    MPX spectrum, oscilloscope and levels on the page, without a soundcard. The tuner is only asked
-    for samples while somebody looks at them, and every visitor only gets what is on their page. The
-    page part is in mpx_page.js, which the page loads when it finds mpxSpectrum in the data of the
-    Webserver. The browser makes the spectrum from the samples (mpx_spectrum.js), so every visitor
-    can have their own settings for it.
+    MPX spectrum, oscilloscope, vectorscope and levels on the page, without a soundcard, and the 600 kHz
+    around the station, or 40 kHz with finer lines outside of FM. The tuner is only asked for samples
+    while somebody looks at them, and every visitor only gets what is on their page. The page part is in
+    mpx_page.js, which the page loads when it finds mpxSpectrum in the data of the Webserver. The browser
+    makes the MPX spectrum from the samples (mpx_spectrum.js), so every visitor can have their own
+    settings for it.
 */
 
 'use strict';
@@ -14,19 +15,21 @@ const path = require('path');
 const { dataToSend } = require('../../server/datahandler');
 const { serverConfig } = require('../../server/server_config');
 const { isFm } = require('./band');
-const { SAMPLES, getScale } = require('./mpx_math');
+const { SAMPLES, WINDOWS, getScale } = require('./mpx_math');
 const createLevels = require('./mpx_levels');
+const createPhase = require('./mpx_phase');
 const createScope = require('./mpx_scope');
+const wide = require('./mpx_wide');
 const createLoudness = require('./loudness');
 
 const MESSAGE = 'tef-mpx';
 const PAGE_FILES = ['mpx_page.js', 'mpx_spectrum.js', 'mpx_math.js'];
 const METRICS_MONITOR_CONFIG = path.join(__dirname, '../../plugins_configs/metricsmonitor.json');
-const VIEWS = ['spectrum', 'scope', 'levels'];
+const VIEWS = ['spectrum', 'scope', 'wide', 'levels'];
 
 const REQUEST_INTERVAL = 100;
 const FINE_COMMAND = 'Nm3';         // Snapshots of 7.6 instead of 3 ms, for finer lines
-const FINE_SAMPLES = 1280;
+const FINE_SAMPLES = 1280;          // Also the bytes of the 600 and 40 kHz
 const FINE_INTERVAL = 250;          // Leaves room for the other lines of the tuner
 const LEVELS_INTERVAL = 300;        // While nobody has more than the levels on the page
 const TIMING_SPREAD = 20;           // Keeps the samples out of step with a 50 Hz tone
@@ -62,6 +65,7 @@ function isMetricsMonitorUsingTuner() {
 
 module.exports = (tuner, pluginsWss, getPpm) => {
     const levels = createLevels();
+    const phase = createPhase();
     const scope = createScope();
     const loudness = createLoudness();
     const viewers = new Map();      // Connection and what it shows
@@ -69,13 +73,14 @@ module.exports = (tuner, pluginsWss, getPpm) => {
     let enabled = false;
     let hasRoute = false;
     let hasCanvas = false;
-    let status = '';
+    let isSilent = false;           // The tuner does not send samples
     let timer = null;
     let running = false, waiting = false;
     let unanswered = 0;
     let lastRequest = 0, lastHeader = 0, lastMeasure = 0;
     let settledAt = 0;
     let frequency = null;
+    let bandwidth;                  // The Webserver misses some of its lines
     let frame = null;
     let pieces = [];
     let series = 0;                 // Samples with another number don't belong together
@@ -85,14 +90,22 @@ module.exports = (tuner, pluginsWss, getPpm) => {
     let noFineUntil = 0;
     let stoppedAt = 0;
 
-    let askedLong = false;
+    let askedWide = null;           // One of the two in mpx_wide.js
+    let askedShift = 0;
+    let noNarrowUntil = 0;
+    const noWideUntil = { fm: 0, am: 0 };   // The first firmware with the 600 kHz only had them on FM
+
+    let askedLong = false, wasLong = false;
     let noScopeUntil = 0;
     let pictures = [];
     let pictureTimer = null;
     let lastPicture = 0;
 
-    const hasView = (view) => [...viewers.values()].some((viewer) => viewer.view === view);
+    const hasViewer = (isFor) => [...viewers.values()].some(isFor);
+    const hasView = (view) => hasViewer((viewer) => viewer.view === view);
     const getKhz = () => frequency ?? Number(dataToSend.freq) * 1000;
+    const getBand = () => (isFm(getKhz() / 1000) ? 'fm' : 'am');
+    const hasNoWide = () => Date.now() < noWideUntil[getBand()];
     const checkLoudness = () => loudness.check([...viewers.values()].some((viewer) => viewer.loudness));
 
     function getUsable(name, value, fallback, most) {
@@ -109,14 +122,24 @@ module.exports = (tuner, pluginsWss, getPpm) => {
         }
     }
 
-    function setStatus(value) {
-        if (value === status) return;
-        status = value;
-        if (status) broadcast({ status });
+    // On AM there are only the 600 and 40 kHz, and 'am' makes the page forget everything from FM
+    function getStatus({ view }) {
+        if (isSilent) return 'none';
+        if (getBand() === 'fm') return '';
+        return view !== 'wide' ? 'range' : hasNoWide() ? 'old' : 'am';
+    }
+
+    function sendStatus() {
+        for (const [ws, viewer] of viewers) {
+            const status = getStatus(viewer);
+            if (status !== viewer.status && status && ws.readyState === 1) ws.send(JSON.stringify({ type: MESSAGE, value: { status } }));
+            viewer.status = status;
+        }
     }
 
     function clear() {
         levels.clear();
+        phase.clear();
         scope.clear();
         pieces = [];
         series++;
@@ -148,13 +171,40 @@ module.exports = (tuner, pluginsWss, getPpm) => {
         frame = null;
     }
 
-    // A long snapshot only shows the waveform, the rest needs normal ones in between
+    // The bars need normal snapshots in between
+    function isMeasured(now) {
+        const withSound = [...viewers.values()].some((viewer) => viewer.sound || viewer.vector);
+        return now - lastMeasure < (withSound ? SOUND_INTERVAL : METER_INTERVAL);
+    }
+
+    // The oscilloscope with 3 ms only needs normal snapshots
+    const isQuickScope = ({ view, quick }) => view === 'scope' && (quick || Date.now() < noScopeUntil);
+    const isLongScope = (viewer) => viewer.view === 'scope' && !isQuickScope(viewer);
+
+    // A long snapshot only shows the waveform
     function isNextLong() {
         const now = Date.now();
-        if (!hasView('scope') || !scope.isReady() || now < noScopeUntil) return false;
-        if (hasView('spectrum')) return !askedLong;
-        const withSound = [...viewers.values()].some((viewer) => viewer.sound);
-        return pictures.length <= SCOPE_STOCK && now - lastMeasure < (withSound ? SOUND_INTERVAL : METER_INTERVAL);
+        if (!hasViewer(isLongScope) || !scope.isReady()) return false;
+        if (hasView('spectrum') || hasView('wide') || hasViewer(isQuickScope)) return !wasLong;
+        return pictures.length <= SCOPE_STOCK && isMeasured(now);
+    }
+
+    // With visitors on the other views these take turns
+    function isNextWide() {
+        const now = Date.now();
+        if (!hasView('wide') || hasNoWide()) return false;
+        if (getBand() === 'am') return true;
+        return hasView('spectrum') || hasView('scope') ? !askedWide : isMeasured(now);
+    }
+
+    // Outside of FM
+    const isNarrowViewer = ({ view, narrow }) => view === 'wide' && narrow && getBand() === 'am' && Date.now() >= noNarrowUntil;
+    const isWideViewer = (viewer) => viewer.view === 'wide' && !isNarrowViewer(viewer);
+
+    function getNextWide() {
+        if (!isNextWide()) return null;
+        if (!hasViewer(isNarrowViewer)) return wide.WIDE;
+        return hasViewer(isWideViewer) && askedWide === wide.NARROW ? wide.WIDE : wide.NARROW;
     }
 
     const isFineViewer = ({ view, fine }) => view === 'spectrum' && fine;
@@ -167,8 +217,8 @@ module.exports = (tuner, pluginsWss, getPpm) => {
             return;
         }
 
-        if (!isFm(getKhz() / 1000)) {
-            setStatus('range');
+        sendStatus();
+        if (getBand() === 'am' && !isNextWide()) {
             waiting = false;
             unanswered = 0;
             schedule(PAUSE);
@@ -177,14 +227,18 @@ module.exports = (tuner, pluginsWss, getPpm) => {
 
         if (waiting && ++unanswered === MAX_UNANSWERED) {
             tuner.logWarn('No MPX samples from the tuner, this needs a TEF668X with version V205 and AAD3 firmware');
-            setStatus('none');
+            isSilent = true;
+            sendStatus();
         }
-        askedLong = isNextLong();
-        askedFine = !askedLong && isNextFine();
+        askedWide = getNextWide();
+        askedShift = getShift();
+        askedLong = !askedWide && isNextLong();
+        if (!askedWide) wasLong = askedLong;
+        askedFine = !askedWide && !askedLong && isNextFine();
         running = waiting = true;
         lastRequest = Date.now();
         frame = null;
-        tuner.send(askedLong ? scope.COMMAND : askedFine ? FINE_COMMAND : 'Nm1');
+        tuner.send(askedWide ? askedWide.command : askedLong ? scope.COMMAND : askedFine ? FINE_COMMAND : 'Nm1');
         schedule(unanswered >= MAX_UNANSWERED ? RETRY_LATER : ANSWER_TIMEOUT);
     }
 
@@ -221,6 +275,18 @@ module.exports = (tuner, pluginsWss, getPpm) => {
         noFineUntil = Date.now() + OLD_FIRMWARE_TIME;
     }
 
+    // Or only the 40 kHz are missing
+    function stopWide() {
+        const band = getBand();
+        if (askedWide === wide.NARROW) {
+            if (!noNarrowUntil) tuner.logWarn('The firmware of the tuner is older than this plugin, the spectrum outside of FM stays at 600 kHz');
+            noNarrowUntil = Date.now() + OLD_FIRMWARE_TIME;
+            return;
+        }
+        if (!noWideUntil[band]) tuner.logWarn(`The firmware of the tuner is older than this plugin, there is no 600 kHz spectrum${band === 'am' ? ' on AM' : ''}`);
+        noWideUntil[band] = Date.now() + OLD_FIRMWARE_TIME;
+    }
+
     // 6 bits in a character from '0' on
     function addSamples(text) {
         let bits = 0, count = 0;
@@ -229,9 +295,14 @@ module.exports = (tuner, pluginsWss, getPpm) => {
             count += 6;
             if (count >= 8) {
                 count -= 8;
-                frame.samples.push(~(bits >> count) << 24 >> 24);
+                frame.samples.push((askedWide ? bits >> count : ~(bits >> count)) << 24 >> 24);
             }
         }
+    }
+
+    function sendScope(values, ms, isFor) {
+        const bytes = values.map((khz) => Math.round(Math.min(SCOPE_KHZ, Math.max(-SCOPE_KHZ, khz))));
+        broadcast({ scope: toText(bytes), ms: Number(ms.toFixed(2)) }, isFor);
     }
 
     // The long snapshots don't come at even times, so a few pictures wait here for their turn
@@ -242,58 +313,84 @@ module.exports = (tuner, pluginsWss, getPpm) => {
         const wait = lastPicture + pace - Date.now();
         if (wait <= 0) {
             lastPicture = Date.now();
-            const { ms, values } = pictures.shift();
-            const bytes = Int8Array.from(values, (khz) => Math.round(Math.min(SCOPE_KHZ, Math.max(-SCOPE_KHZ, khz))));
-            broadcast({ scope: Buffer.from(bytes.buffer).toString('base64'), ms }, ({ view }) => view === 'scope');
+            const values = pictures.shift();
+            sendScope(values, values.length * scope.INTERVAL, isLongScope);
         }
         pictureTimer = setTimeout(sendPicture, wait > 0 ? wait : SCOPE_PACE);
     }
 
-    function addPicture(values, ms) {
-        pictures.push({ values, ms: Number(ms.toFixed(2)) });
+    function addPicture(values) {
+        pictures.push(values);
         clearTimeout(pictureTimer);
         sendPicture();
     }
 
     function getLevels() {
         const round = (value, digits) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : undefined);
-        const { pilot, rds, peak, high, low, power, left, right, noise } = last;
+        const { pilot, rds, peak, high, low, power, left, right, sum, diff, noise } = last;
         const { shortTerm, integrated } = loudness.getValues();
         return {
-            pilot: round(pilot, 3), rds: round(rds, 3), peak: round(peak, 1), high: round(high, 1), low: round(low, 1),
-            power: round(power, 2), left: round(left, 1), right: round(right, 1), noise: round(noise, 2),
+            pilot: round(pilot, 3), rds: round(rds, 3), phase: round(last.phase, 1), peak: round(peak, 1), high: round(high, 1), low: round(low, 1),
+            power: round(power, 2), left: round(left, 1), right: round(right, 1), sum: round(sum, 1), diff: round(diff, 1), noise: round(noise, 2),
             shortTerm: round(shortTerm, 1), integrated: round(integrated, 1)
         };
     }
 
+    const toText = (bytes) => Buffer.from(Int8Array.from(bytes).buffer).toString('base64');
+
     function sendSamples(samples, details, isFor) {
-        const text = Buffer.from(Int8Array.from(samples).buffer).toString('base64');
-        broadcast({ levels: getLevels(), samples: text, ...details }, (viewer) => viewer.view === 'spectrum' && isFor(viewer));
+        broadcast({ levels: getLevels(), samples: toText(samples), ...details }, (viewer) => viewer.view === 'spectrum' && isFor(viewer));
     }
 
-    // Everything except the fine spectrum only needs the first 3 ms
+    function sendVector(values, rate, emphasis) {
+        if (![...viewers.values()].some(({ vector }) => vector)) return;
+        const vector = levels.getVector(values, rate, last.pilot, emphasis);
+        const highest = vector.reduce((max, khz) => Math.max(max, Math.abs(khz)), 0.1);
+        broadcast({ vector: toText(vector.map((khz) => Math.round(khz / highest * 127))), highest: Number(highest.toFixed(2)) }, (viewer) => viewer.vector);
+    }
+
+    // The firmware corrects the crystal only outside the FM band
+    const getShift = () => (getBand() === 'fm' ? getPpm() * getKhz() / 1e6 : wide.getAmShift(getKhz(), { ...dataToSend, bw: bandwidth ?? dataToSend.bw }, getPpm()));
+    const getSides = () => (last.peak === undefined ? {} : levels.getSides(getShift() - offset));
+    const NO_SOUND = { left: undefined, right: undefined, sum: undefined, diff: undefined };
+
+    function addWide({ samples, rate }) {
+        if (getShift() !== askedShift) return;      // Another mode or fine tuning since then
+        const khz = getKhz(), isOnFm = getBand() === 'fm';
+        last = { ...last, ...getSides(), ...NO_SOUND };
+        const kind = askedWide, isFor = kind === wide.NARROW ? isNarrowViewer : isWideViewer, span = kind === wide.NARROW ? kind.span : undefined;
+        const names = [...viewers.values()].filter(isFor).map(({ window }) => window);
+        for (const name of new Set(names)) {
+            const points = wide.getPoints(samples, rate, getShift(), wide.getBand(khz, isOnFm), name, kind);
+            const picture = points ? { wide: Buffer.from(points).toString('base64'), khz, span } : {};
+            broadcast({ levels: getLevels(), am: !isOnFm || undefined, ...picture }, (viewer) => isFor(viewer) && viewer.window === name);
+        }
+        if (isOnFm) broadcast({ levels: getLevels() }, ({ view }) => view !== 'wide');
+    }
+
+    // The levels and the normal spectrum only need the first 3 ms
     function measure({ samples: all, rate, time }) {
         const now = Date.now();
         const samples = all.slice(0, SAMPLES);
         const zero = levels.getZero(samples);
         const values = samples.map((value) => value - zero);
-        const { peak } = last;
-        // The firmware corrects the crystal only outside the FM band
-        const sides = peak === undefined ? {} : levels.getSides(getPpm() * getKhz() / 1e6 - offset);
+        const { peak } = last, sides = getSides();
         const loudest = peak === undefined ? undefined : Math.max(...Object.values(levels.getSides((zero + 0.5) * getScale(rate))));
-        status = '';
 
         if (time) {
-            last = { ...last, ...sides, power: levels.getPower(values, now), left: undefined, right: undefined };
+            last = { ...last, ...sides, ...NO_SOUND, power: levels.getPower(values, now) };
             broadcast({ levels: getLevels() });
             const picture = scope.getPicture(samples, rate, time, zero, now);
-            if (picture) addPicture(picture, picture.length * scope.INTERVAL);
+            if (picture) addPicture(picture);
             return;
         }
 
         lastMeasure = now;
         // rdsMode is RBDS, where the de-emphasis is 75 us
-        last = { peak, ...sides, ...levels.add(values, rate, now, serverConfig.webserver.rdsMode ? 75 : 50, loudest) };
+        const emphasis = serverConfig.webserver.rdsMode ? 75 : 50, allValues = all.map((value) => value - zero);
+        last = { peak, ...sides, ...levels.add(values, rate, now, emphasis, loudest) };
+        last.phase = phase.add(allValues, rate, now, last);
+        sendVector(allValues, rate, emphasis);
         pieces.push(values);
         if (pieces.length > PIECES) pieces.shift();
 
@@ -302,11 +399,11 @@ module.exports = (tuner, pluginsWss, getPpm) => {
             sendSamples(samples, details, (viewer) => !isFineViewer(viewer));
             sendSamples(all, now < noFineUntil ? { ...details, noFine: true } : details, isFineViewer);
         }
-        broadcast({ levels: getLevels() }, ({ view }) => view !== 'spectrum');
-        if (hasView('scope')) {
+        broadcast({ levels: getLevels(), noWide: hasNoWide() || undefined }, ({ view }) => view !== 'spectrum');
+        if (hasViewer(isQuickScope)) sendScope(values.map((value) => value * getScale(rate)), SAMPLES / rate * 1000, isQuickScope);
+        if (hasViewer(isLongScope)) {
             pictures = pictures.slice(-SCOPE_STOCK);
-            if (now >= noScopeUntil) scope.learn(pieces);
-            else addPicture(values.map((value) => value * getScale(rate)), SAMPLES / rate * 1000);
+            scope.learn(pieces);
         }
     }
 
@@ -315,9 +412,15 @@ module.exports = (tuner, pluginsWss, getPpm) => {
             handleHeader(data.slice(1));
             return;
         }
+        if (data === '-' && waiting && askedWide && getBand() === 'am') {
+            stopWide();
+            schedule(0);
+            return;
+        }
         // Not when it can still be the answer to Nm0
-        if (data === '0' && waiting && (askedLong || askedFine) && Date.now() - stoppedAt > ANSWER_TIMEOUT) {
-            if (askedLong) stopScope('The firmware of the tuner is older than this plugin');
+        if (data === '0' && waiting && (askedWide || askedLong || askedFine) && Date.now() - stoppedAt > ANSWER_TIMEOUT) {
+            if (askedWide) stopWide();
+            else if (askedLong) stopScope('The firmware of the tuner is older than this plugin');
             else stopFine();
             schedule(0);
             return;
@@ -332,33 +435,40 @@ module.exports = (tuner, pluginsWss, getPpm) => {
         frame = null;
         if (!viewers.size) return;
         waiting = false;
-        if (complete.samples.length === (askedFine ? FINE_SAMPLES : SAMPLES)) {
+        const isLarge = askedFine || askedWide;
+        if (complete.samples.length === (isLarge ? FINE_SAMPLES : SAMPLES)) {
             unanswered = 0;
+            isSilent = false;
             if (askedFine) noFineUntil = 0;
-            if (complete.usable) measure(complete);
+            if (askedWide) noWideUntil[getBand()] = 0;
+            if (askedWide === wide.NARROW) noNarrowUntil = 0;
+            if (complete.usable) (askedWide ? addWide : measure)(complete);
         }
-        const interval = askedFine ? FINE_INTERVAL : hasView('spectrum') || hasView('scope') ? REQUEST_INTERVAL : LEVELS_INTERVAL;
+        const interval = isLarge ? FINE_INTERVAL : hasCanvas ? REQUEST_INTERVAL : LEVELS_INTERVAL;
         schedule(Math.max(0, lastRequest + interval - Date.now()) + Math.random() * TIMING_SPREAD);
     }
 
     // For the first visitor who opens it and the last who closes it, the levels of a phone don't count
     function logCanvas() {
-        const isOpen = hasView('spectrum') || hasView('scope');
+        const isOpen = hasView('spectrum') || hasView('scope') || hasView('wide');
         if (isOpen !== hasCanvas) tuner.logInfo(`MPX canvas ${isOpen ? 'running' : 'closed'}`);
         hasCanvas = isOpen;
     }
 
-    function setViewer(ws, { view, sound, fine, loudness: withLoudness } = {}) {
+    function setViewer(ws, { view, sound, vector, fine, quick, window, narrow, loudness: withLoudness } = {}) {
         if (!enabled) return;
-        const isNew = !viewers.has(ws);
-        viewers.set(ws, { view: VIEWS.includes(view) ? view : 'spectrum', sound: sound === true, fine: fine === true, loudness: withLoudness === true });
+        const isNew = !viewers.has(ws), known = VIEWS.includes(view) ? view : 'spectrum', before = viewers.get(ws);
+        viewers.set(ws, {
+            view: known, status: before?.view === known ? before.status : '', sound: sound === true, vector: vector === true, fine: fine === true, quick: quick === true,
+            window: Object.keys(WINDOWS).includes(window) ? window : 'hann', narrow: narrow === true, loudness: withLoudness === true
+        });
         logCanvas();
         checkLoudness();
         if (!isNew || viewers.size > 1) {
-            if (status) ws.send(JSON.stringify({ type: MESSAGE, value: { status } }));
+            sendStatus();
             return;
         }
-        status = '';
+        isSilent = false;
         unanswered = 0;
         clear();
         schedule(0);
@@ -448,7 +558,11 @@ module.exports = (tuner, pluginsWss, getPpm) => {
             if (/^T\d/.test(line)) {
                 const khz = parseInt(line.slice(1), 10);
                 if (khz !== frequency) startOver();
+                settledAt = Date.now() + SETTLE_TIME;   // Also at the end of a scan, as its peaks are from elsewhere
                 frequency = khz;
+                sendStatus();
+            } else if (/^W\d/.test(line)) {
+                bandwidth = line.slice(1);
             } else if (/^[ZM]/.test(line)) {
                 startOver();
             } else if (enabled && line.startsWith('Nm')) {

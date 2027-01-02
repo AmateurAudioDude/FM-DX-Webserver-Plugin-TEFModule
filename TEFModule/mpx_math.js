@@ -1,5 +1,5 @@
 /*
-    What the MPX spectrum, the levels and the oscilloscope have in common, for the Webserver
+    What the spectra, the levels and the oscilloscope have in common, for the Webserver
     and for the browser.
     MPX patch, scale and response by PE5PVB (TEF6686_ESP32 v3.0.0), GPL-3.0.
 */
@@ -48,6 +48,11 @@ function fft(re, im) {
         }
     }
 }
+
+const WINDOWS = { none: [1], hann: [0.5, -0.5], blackman: [0.35875, -0.48829, 0.14128, -0.01168] };
+const getWindow = (name, length) => Float64Array.from({ length }, (_, i) => (
+    WINDOWS[name].reduce((sum, value, n) => sum + value * Math.cos(2 * Math.PI * n * i / length), 0)
+));
 
 function getResponse(khz) {
     const next = RESPONSE.findIndex(([f]) => f >= khz);
@@ -114,5 +119,5 @@ function getCorrelation(pieces, order, length) {
     return correlation;
 }
 
-const mpxMath = { SAMPLES, FULL_KHZ, fft, getScale, getToneScale, getCorrelation };
+const mpxMath = { SAMPLES, FULL_KHZ, WINDOWS, fft, getWindow, getScale, getToneScale, getCorrelation };
 if (typeof module === 'object') module.exports = mpxMath;

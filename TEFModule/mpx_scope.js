@@ -1,5 +1,5 @@
 /*
-    The oscilloscope. For it the tuner spreads its samples over 49 ms, in pieces of 4 with pauses
+    The oscilloscope. For it the tuner spreads its samples over 49 ms or more, in pieces of 4 with pauses
     in between. That is a picture of 28 ms plus one cycle of 50 Hz, so there is always a place to
     start the wave. The normal snapshots show how the sound moves between the pieces.
 */
@@ -19,7 +19,7 @@ const ARM_KHZ = 0.75;
 const PATIENCE = 400;               // ms without a place to start the wave
 
 const ORDER = 160;
-const KERNEL_LENGTH = 10240;        // Samples, 60 ms. A long snapshot has to fit in it
+const KERNEL_LENGTH = 16384;        // Samples, 97 ms. A long snapshot has to fit in it, and took 65 ms on one board
 const KERNEL_BLUR = 5;              // A piece can be one frame of 4 samples late
 const PILOT_COS = Math.cos(2 * Math.PI * 19000 / 168750);
 const NO_PILOT = [2 + 4 * PILOT_COS ** 2, -4 * PILOT_COS, 1].map((weight) => weight / (2 - 2 * PILOT_COS) ** 2);
